@@ -100,9 +100,13 @@ func TestStudioCallsTheGatewayWithTheKeyOnItsServer(t *testing.T) {
 
 	assert.Equal(t, "ghcr.io/baseveo/baseveo-studio:latest", studio.Image)
 	assert.Equal(t, map[string]string{
-		"STUDIO_API_URL":   "http://gateway:8000",
-		"SERVICE_ROLE_KEY": "${SERVICE_ROLE_KEY:?missing in baseveo/.env}",
-		"STUDIO_SCHEMA":    "shop",
+		"STUDIO_API_URL":        "http://gateway:8000",
+		"SERVICE_ROLE_KEY":      "${SERVICE_ROLE_KEY:?missing in baseveo/.env}",
+		"STUDIO_SCHEMA":         "shop",
+		"STUDIO_PUBLIC_API_URL": "http://127.0.0.1:54400",
+		"ANON_KEY":              "${ANON_KEY:?missing in baseveo/.env}",
+		"STUDIO_DATABASE_HOST":  "127.0.0.1",
+		"STUDIO_DATABASE_PORT":  "54401",
 	}, studio.Environment)
 }
 

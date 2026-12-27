@@ -241,6 +241,11 @@ services:
       STUDIO_API_URL: http://gateway:8000
       SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?missing in baseveo/.env}
       STUDIO_SCHEMA: {{.Schema}}
+      # What the home screen shows to connect an application: all of it is public.
+      STUDIO_PUBLIC_API_URL: http://127.0.0.1:{{.APIPort}}
+      ANON_KEY: ${ANON_KEY:?missing in baseveo/.env}
+      STUDIO_DATABASE_HOST: 127.0.0.1
+      STUDIO_DATABASE_PORT: "{{.DatabasePort}}"
     ports:
       - "127.0.0.1:{{.StudioPort}}:8080"
     depends_on:
