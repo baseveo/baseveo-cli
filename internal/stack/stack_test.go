@@ -227,6 +227,19 @@ func TestOnlyAuthGetsTheMFAKeys(t *testing.T) {
 	}
 }
 
+func TestOnlyAuthGetsTheCaptchaSettings(t *testing.T) {
+	parsed := render(t, stack.Images{Tag: "latest"})
+
+	for _, variable := range []string{"CAPTCHA_PROVIDER", "CAPTCHA_SECRET", "CAPTCHA_TIMEOUT"} {
+		for name, service := range parsed.Services {
+			if name != "auth" {
+				assert.NotContains(t, service.Environment, variable, name)
+			}
+		}
+		assert.Equal(t, "${"+variable+":-}", parsed.Services["auth"].Environment[variable])
+	}
+}
+
 func TestOnlyTheGatewayGetsTheApplicationKeys(t *testing.T) {
 	parsed := render(t, stack.Images{Tag: "latest"})
 

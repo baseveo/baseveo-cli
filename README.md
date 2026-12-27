@@ -49,6 +49,10 @@ Optional lines of `baseveo/.env`, which the local stack passes on:
 - `SITE_URL` and `ADDITIONAL_REDIRECT_URLS`: the application's address and the others allowed, for the links of `generateLink`;
 - `SSR_SESSION_INACTIVITY` and `SSR_SESSION_LIFETIME`: how long a session lasts, 7 days without a request and 30 days in any case by default.
 
+### CAPTCHA
+
+To try a CAPTCHA locally, add `CAPTCHA_PROVIDER` (`turnstile` or `hcaptcha`) and `CAPTCHA_SECRET`, the provider's secret key, to `baseveo/.env`, then run `start` again. Sign-up, password sign-in, anonymous sign-in and the routes that send emails then require one: see "CAPTCHA" in the README of `baseveo-auth`. Turnstile and hCaptcha publish test keys that work on `localhost`. `CAPTCHA_TIMEOUT` is `5s` by default.
+
 ## Commands
 
 | Command | Role |
