@@ -22,7 +22,7 @@ Baseveo's Go CLI (`baseveo`). Commands and usage in `README.md`.
 - `internal/project`: `baseveo/config.yaml`, `baseveo/.env`, files created by `init`. Pure part unit-tested, file reading and writing in `files.go`.
 - `internal/stack`: embedded Compose template (`compose.yaml.tmpl`), profiles (`profile.go`, the same names and services as `baseveo-infra` and the gateway; the generated Compose file only holds the services of the profile, and is where the last profile is read from), `Docker` interface, `ExecDocker` that runs the real command.
 - `internal/migration`: migration names, pending migrations, applying them with `baseveo-go/migrate` (`baseveo_migrations` schema).
-- `internal/licenses`: license texts of the standard library and of `vendor/`, printed by `baseveo licenses`; a test fails when `modules.txt` no longer matches `vendor/`.
+- `internal/licenses`: license texts of the standard library and of the Go modules, printed by `baseveo licenses`; a test fails when `modules.txt` no longer matches the modules of `go.mod`.
 - `internal/functions`: the project's edge functions: reading `baseveo/functions` (`source.go`), the files of `functions new` (`template.go`), the bundle made with the Deno of the service's image (`bundle.go`) and the administration routes (`client.go`). The commands are in `internal/command/functions.go` and `functions_logs.go`.
 - `action.yml`, `action/`: the GitHub Action, two scripts around the CLI of a release; `bash action/test.sh` tests them, and the job `profiles` of `check.yml` runs the action itself. It installs the CLI version of the tag it is used by.
 - `internal/typegen`: reading the catalog and rendering zod schemas, tables and views (`typegen.go`) and callable functions (`functions.go`, same exclusions as `baseveo-rest`).
@@ -47,4 +47,4 @@ Baseveo's Go CLI (`baseveo`). Commands and usage in `README.md`.
 - The Compose template follows `baseveo-infra/compose/docker-compose.yml`: a change to a service's variable goes into both.
 - `internal/stack/10-baseveo-users.sh` is a copy of `baseveo-infra/compose/postgres/initdb/10-baseveo-users.sh`: the two stay identical (`TestTheProfilesAreThoseOfInfra` compares them, and the services of each profile). A change to both goes into `baseveo-infra` first.
 - `internal/stack/functions-seccomp.json` and `functions-apparmor.profile` are copies of `baseveo-functions/docker/`, and stay identical too.
-- `github.com/baseveo/baseveo-go` is vendored in `vendor/`: after a new tag, `go get github.com/baseveo/baseveo-go@<tag> && go mod tidy && go mod vendor && make licenses`.
+- `github.com/baseveo/baseveo-go` is a Go module like the others, and `vendor/` is not committed: after a new tag, `go get github.com/baseveo/baseveo-go@<tag> && go mod tidy && make licenses`.

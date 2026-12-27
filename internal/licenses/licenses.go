@@ -9,7 +9,7 @@ import _ "embed"
 //go:embed go.txt
 var goLicense string
 
-// modules is generated from vendor/ by make licenses.
+// modules is generated from the modules of go.mod by make licenses.
 //
 //go:embed modules.txt
 var modules string

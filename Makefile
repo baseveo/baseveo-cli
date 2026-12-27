@@ -16,9 +16,10 @@ lint:
 
 check: lint test build
 
-# Copies the license texts of vendor/ into what baseveo licenses prints: run it after go mod vendor.
+# Copies the license texts of the Go modules into what baseveo licenses prints: run it after a change
+# to go.mod.
 licenses:
-	go test ./internal/licenses -run TestModulesMatchVendor -update
+	go test ./internal/licenses -run TestModulesMatchGoMod -update
 
 # Release binaries for every supported platform, in dist/<VERSION>/ with SHA256SUMS. VERSION
 # is the git tag, such as v0.3.0: the CLI then runs the service images of that same tag.
