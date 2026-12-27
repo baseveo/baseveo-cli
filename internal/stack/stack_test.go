@@ -231,6 +231,12 @@ func TestOnlyAuthGetsTheMFAKeys(t *testing.T) {
 	}
 }
 
+func TestAuthGetsTheAuditRetention(t *testing.T) {
+	parsed := render(t, stack.Images{Tag: "latest"})
+
+	assert.Equal(t, "${AUDIT_RETENTION:-}", parsed.Services["auth"].Environment["AUDIT_RETENTION"])
+}
+
 func TestOnlyAuthGetsTheCaptchaSettings(t *testing.T) {
 	parsed := render(t, stack.Images{Tag: "latest"})
 
