@@ -136,6 +136,11 @@ services:
       SSR_SESSION_LIFETIME: ${SSR_SESSION_LIFETIME:-}
       # auth.anonymous_sign_in in baseveo/config.yaml.
       ANONYMOUS_SIGN_IN_ENABLED: "{{.AnonymousSignIn}}"
+      # Optional: turnstile or hcaptcha, for the routes that create accounts, check passwords or
+      # send emails to need a CAPTCHA.
+      CAPTCHA_PROVIDER: ${CAPTCHA_PROVIDER:-}
+      CAPTCHA_SECRET: ${CAPTCHA_SECRET:-}
+      CAPTCHA_TIMEOUT: ${CAPTCHA_TIMEOUT:-}
     depends_on:
       postgres:
         condition: service_healthy
