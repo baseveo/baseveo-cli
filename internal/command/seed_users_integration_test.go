@@ -75,6 +75,15 @@ func TestSeedUsersOwnRowsAndSignIn(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, `[]`, body)
 
+	// A table of the project by the reserved name: no user is created.
+	const taken = "/20261228000001_taken.sql"
+	local.replace(project.MigrationsFolder+taken, "CREATE TABLE seed_users (email text);\nGRANT ALL ON seed_users TO service_role;\n")
+	local.replace(project.SecretsFile, string(project.EncodeSecrets(local.secrets)))
+	output, err = reset()
+	require.ErrorContains(t, err, "already has a table named seed_users")
+	assert.NotContains(t, output, "seed: created")
+	require.NoError(t, os.Remove(filepath.Join(local.root, filepath.FromSlash(project.MigrationsFolder+taken))))
+
 	// Without seed users, the table is there and empty.
 	local.replace(project.ConfigFile, string(settings))
 	output, err = reset()

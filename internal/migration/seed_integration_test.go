@@ -101,3 +101,41 @@ func TestSeedReportsTheLineOfTheFile(t *testing.T) {
 
 	assert.ErrorContains(t, err, "line 3")
 }
+
+// ownSeedUsers gives the project a table by the name of the temporary one.
+func ownSeedUsers(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	_, err := pool.Exec(t.Context(), "CREATE TABLE public.seed_users (email text NOT NULL)")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := pool.Exec(context.Background(), "DROP TABLE public.seed_users")
+		assert.NoError(t, err)
+	})
+}
+
+func TestSeedWithoutUsersFillsTheTableOfTheProject(t *testing.T) {
+	pool := seedPool(t)
+	ownSeedUsers(t, pool)
+
+	err := migration.Seed(t.Context(), pool, "INSERT INTO seed_users VALUES ('alice@example.test');", nil)
+
+	require.NoError(t, err)
+	var rows int
+	require.NoError(t, pool.QueryRow(t.Context(), "SELECT count(*) FROM public.seed_users").Scan(&rows))
+	assert.Equal(t, 1, rows)
+}
+
+func TestSeedWithUsersRefusesTheTableOfTheProject(t *testing.T) {
+	pool := seedPool(t)
+	require.NoError(t, migration.CheckSeedUsers(t.Context(), pool))
+	ownSeedUsers(t, pool)
+
+	checkErr := migration.CheckSeedUsers(t.Context(), pool)
+	err := migration.Seed(t.Context(), pool, "INSERT INTO public.seed_tests VALUES ('milk');", []migration.SeedUser{{Email: "alice@example.test", ID: "00000000-0000-0000-0000-00000000000a"}})
+
+	require.ErrorIs(t, checkErr, migration.ErrSeedUsersTaken)
+	require.ErrorIs(t, err, migration.ErrSeedUsersTaken)
+	var rows int
+	require.NoError(t, pool.QueryRow(t.Context(), "SELECT count(*) FROM public.seed_tests").Scan(&rows))
+	assert.Zero(t, rows)
+}
