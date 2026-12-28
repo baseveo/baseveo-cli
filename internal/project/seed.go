@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/mail"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // Limits of Auth on the metadata of a user, in compact JSON. Checked here too: db reset has
@@ -24,9 +26,35 @@ type SeedConfig struct {
 // SeedUser is a test user that baseveo db reset creates. They all have the password
 // SEED_USERS_PASSWORD.
 type SeedUser struct {
-	Email        string         `yaml:"email"`
-	UserMetadata map[string]any `yaml:"user_metadata,omitempty"`
-	AppMetadata  map[string]any `yaml:"app_metadata,omitempty"`
+	Email        string   `yaml:"email"`
+	UserMetadata Metadata `yaml:"user_metadata,omitempty"`
+	AppMetadata  Metadata `yaml:"app_metadata,omitempty"`
+}
+
+// Metadata is a JSON object written in YAML.
+type Metadata map[string]any
+
+// UnmarshalYAML keeps the text of the dates: YAML has a type for them, and JSON does not, so
+// 2000-01-31 would become 2000-01-31T00:00:00Z.
+func (metadata *Metadata) UnmarshalYAML(node *yaml.Node) error {
+	keepDates(node, map[*yaml.Node]bool{})
+	return node.Decode((*map[string]any)(metadata))
+}
+
+// keepDates makes a string of every date under node. visited stops it on an alias that holds
+// itself, which the decoder then refuses.
+func keepDates(node *yaml.Node, visited map[*yaml.Node]bool) {
+	if node == nil || visited[node] {
+		return
+	}
+	visited[node] = true
+	if node.Kind == yaml.ScalarNode && node.ShortTag() == "!!timestamp" {
+		node.Tag = "!!str"
+	}
+	keepDates(node.Alias, visited)
+	for _, child := range node.Content {
+		keepDates(child, visited)
+	}
 }
 
 func (config SeedConfig) problems() []error {
