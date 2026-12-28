@@ -503,14 +503,14 @@ func (cli *cli) createSeedUsers(ctx context.Context, config project.Config, secr
 	client := auth.NewClient(project.LocalAPIURL(config), secrets.ServiceRoleKey)
 	users := make([]migration.SeedUser, 0, len(config.Seed.Users))
 	for _, user := range config.Seed.Users {
-		id, err := client.CreateUser(ctx, auth.User{
+		created, err := client.CreateUser(ctx, auth.User{
 			Email: user.Email, Password: secrets.SeedUsersPassword,
 			UserMetadata: user.UserMetadata, AppMetadata: user.AppMetadata,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("create the users of seed.users, %s was not loaded: %s: %w", project.SeedFile, user.Email, err)
 		}
-		users = append(users, migration.SeedUser{Email: user.Email, ID: id})
+		users = append(users, migration.SeedUser{Email: created.Email, ID: created.ID})
 	}
 	cli.printf("seed: created %d users\n", len(users))
 	return users, nil

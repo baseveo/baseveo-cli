@@ -36,7 +36,8 @@ func TestSeedUsersOwnRowsAndSignIn(t *testing.T) {
 		"CREATE TABLE members (email text PRIMARY KEY, user_id uuid NOT NULL);\nGRANT ALL ON members TO service_role;\n")
 	local.replace(project.SeedFile, "INSERT INTO members SELECT email, id FROM seed_users;\n")
 
-	withUsers("    - email: alice@example.test\n      user_metadata: { name: Alice }\n    - email: bruno@example.test\n      app_metadata: { plan: pro }\n")
+	// Auth keeps the first address in lower case, and seed.sql gets it so.
+	withUsers("    - email: Alice@Example.test\n      user_metadata: { name: Alice }\n    - email: bruno@example.test\n      app_metadata: { plan: pro }\n")
 	output, err := reset()
 	require.NoError(t, err)
 	assert.Contains(t, output, "seed: created 2 users")

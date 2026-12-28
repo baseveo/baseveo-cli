@@ -2,6 +2,7 @@ package command
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -25,15 +26,20 @@ const seedPassword = "a-test-only-value"
 func createWith(t *testing.T, refuse bool, emails ...string) ([]migration.SeedUser, string, int, error) {
 	t.Helper()
 	requests := 0
-	gateway := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requests++
 		if refuse && requests == 2 {
 			writer.WriteHeader(http.StatusUnprocessableEntity)
 			_, _ = io.WriteString(writer, `{"error":"weak_password"}`)
 			return
 		}
+		var sent struct {
+			Email string `json:"email"`
+		}
+		assert.NoError(t, json.NewDecoder(request.Body).Decode(&sent))
 		writer.WriteHeader(http.StatusCreated)
-		_, _ = io.WriteString(writer, `{"id":"id-`+strconv.Itoa(requests)+`"}`)
+		// Auth keeps addresses in lower case.
+		_, _ = io.WriteString(writer, `{"id":"id-`+strconv.Itoa(requests)+`","email":"`+strings.ToLower(sent.Email)+`"}`)
 	}))
 	t.Cleanup(gateway.Close)
 	config := project.NewConfig("notes")
@@ -57,10 +63,17 @@ func TestSeedUsersAreCreatedInTheirOrder(t *testing.T) {
 	assert.Equal(t, "seed: created 2 users\n", output)
 }
 
-func TestARefusedSeedUserStopsTheOthers(t *testing.T) {
-	_, output, requests, err := createWith(t, true, "alice@example.test", "bruno@example.test", "chloe@example.test")
+func TestSeedUsersHaveTheAddressThatAuthKeeps(t *testing.T) {
+	users, _, _, err := createWith(t, false, "Alice@Example.test")
 
-	require.ErrorContains(t, err, "bruno@example.test: weak_password")
+	require.NoError(t, err)
+	assert.Equal(t, []migration.SeedUser{{Email: "alice@example.test", ID: "id-1"}}, users)
+}
+
+func TestARefusedSeedUserStopsTheOthers(t *testing.T) {
+	_, output, requests, err := createWith(t, true, "alice@example.test", "Bruno@example.test", "chloe@example.test")
+
+	require.ErrorContains(t, err, "Bruno@example.test: weak_password")
 	assert.Equal(t, 2, requests)
 	assert.NotContains(t, err.Error()+output, seedPassword)
 }
