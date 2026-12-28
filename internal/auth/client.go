@@ -56,17 +56,22 @@ type User struct {
 	AppMetadata  map[string]any
 }
 
-// CreateUser creates a user who can sign in at once, and returns their ID.
-func (client Client) CreateUser(ctx context.Context, user User) (string, error) {
-	var created struct {
-		ID string `json:"id"`
-	}
+// CreatedUser is a user as Auth registered them.
+type CreatedUser struct {
+	ID string `json:"id"`
+	// Email is in the form Auth keeps, which can differ from the one sent.
+	Email string `json:"email"`
+}
+
+// CreateUser creates a user who can sign in at once.
+func (client Client) CreateUser(ctx context.Context, user User) (CreatedUser, error) {
+	var created CreatedUser
 	credentials := map[string]string{"email": user.Email, "password": user.Password}
 	if err := client.call(ctx, http.MethodPost, "", credentials, &created); err != nil {
-		return "", err
+		return CreatedUser{}, err
 	}
-	if created.ID == "" {
-		return "", errors.New("the answer of auth has no user ID")
+	if created.ID == "" || created.Email == "" {
+		return CreatedUser{}, errors.New("the answer of auth has no user ID or email")
 	}
 	metadata := map[string]any{}
 	if len(user.UserMetadata) > 0 {
@@ -76,9 +81,9 @@ func (client Client) CreateUser(ctx context.Context, user User) (string, error) 
 		metadata["app_metadata"] = user.AppMetadata
 	}
 	if len(metadata) == 0 {
-		return created.ID, nil
+		return created, nil
 	}
-	return created.ID, client.call(ctx, http.MethodPut, "/"+url.PathEscape(created.ID), metadata, nil)
+	return created, client.call(ctx, http.MethodPut, "/"+url.PathEscape(created.ID), metadata, nil)
 }
 
 func (client Client) call(ctx context.Context, method, path string, body, answer any) error {

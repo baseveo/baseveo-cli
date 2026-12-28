@@ -40,23 +40,23 @@ func answer(status int, body string) func(http.ResponseWriter) {
 }
 
 func TestCreateUserSendsTheMetadataOnceTheUserExists(t *testing.T) {
-	client, received := server(t, answer(http.StatusCreated, `{"id":"42"}`), answer(http.StatusOK, `{"id":"42"}`))
+	client, received := server(t, answer(http.StatusCreated, `{"id":"42","email":"alice@example.test"}`), answer(http.StatusOK, `{"id":"42"}`))
 
-	id, err := client.CreateUser(t.Context(), auth.User{
-		Email: "alice@example.test", Password: password,
+	created, err := client.CreateUser(t.Context(), auth.User{
+		Email: "Alice@Example.test", Password: password,
 		UserMetadata: map[string]any{"name": "Alice"}, AppMetadata: map[string]any{"plan": "pro"},
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, "42", id)
+	assert.Equal(t, auth.CreatedUser{ID: "42", Email: "alice@example.test"}, created)
 	assert.Equal(t, []string{
-		`POST /auth/v1/admin/users {"email":"alice@example.test","password":"` + password + `"}`,
+		`POST /auth/v1/admin/users {"email":"Alice@Example.test","password":"` + password + `"}`,
 		`PUT /auth/v1/admin/users/42 {"app_metadata":{"plan":"pro"},"user_metadata":{"name":"Alice"}}`,
 	}, *received)
 }
 
 func TestCreateUserWithoutMetadataTakesOneRequest(t *testing.T) {
-	client, received := server(t, answer(http.StatusCreated, `{"id":"42"}`))
+	client, received := server(t, answer(http.StatusCreated, `{"id":"42","email":"alice@example.test"}`))
 
 	_, err := client.CreateUser(t.Context(), auth.User{Email: "alice@example.test", Password: password})
 
@@ -75,7 +75,8 @@ func TestCreateUserReportsARefusalWithoutThePassword(t *testing.T) {
 		{name: "code only", status: 409, body: `{"error":"email_taken"}`, want: "email_taken"},
 		{name: "not JSON", status: 502, body: "<html>", want: "auth answered with status 502"},
 		{name: "redirect", status: 302, body: "", want: "auth answered with status 302"},
-		{name: "no ID", status: 201, body: `{}`, want: "the answer of auth has no user ID"},
+		{name: "no ID", status: 201, body: `{"email":"alice@example.test"}`, want: "the answer of auth has no user ID or email"},
+		{name: "no email", status: 201, body: `{"id":"42"}`, want: "the answer of auth has no user ID or email"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

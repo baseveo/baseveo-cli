@@ -254,7 +254,7 @@ seed:
       app_metadata: { plan: pro }
 ```
 
-`db reset` creates them through Auth, after the migrations and before `seed.sql`. They all sign in with `SEED_USERS_PASSWORD`, from `baseveo/.env`, which `start` and `status` show. `seed.sql` finds their IDs in the temporary table `seed_users (email, id)`, empty when the project has no test users:
+`db reset` creates them through Auth, after the migrations and before `seed.sql`. They all sign in with `SEED_USERS_PASSWORD`, from `baseveo/.env`, which `start` and `status` show. `seed.sql` finds their IDs in the temporary table `seed_users (email, id)`, empty when the project has no test users. The addresses are in lower case there, as Auth keeps them:
 
 ```sql
 INSERT INTO organizations (name) VALUES ('Acme');
