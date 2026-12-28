@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/cobra"
 
+	"github.com/baseveo/baseveo-cli/internal/auth"
 	"github.com/baseveo/baseveo-cli/internal/functions"
 	"github.com/baseveo/baseveo-cli/internal/licenses"
 	"github.com/baseveo/baseveo-cli/internal/migration"
@@ -268,6 +269,9 @@ func (cli *cli) printConnection(config project.Config, secrets project.Secrets, 
 		[2]string{"service_role key", secrets.ServiceRoleKey + "  (servers only: it bypasses row level security)"},
 		[2]string{"application key", secrets.SSRApplicationKey + "  (servers only: for server-rendered applications, with @baseveo/ssr)"},
 	)
+	if len(config.Seed.Users) > 0 {
+		rows = append(rows, [2]string{"Seed users password", secrets.SeedUsersPassword})
+	}
 	for _, row := range rows {
 		if _, err := fmt.Fprintf(writer, "  %s:\t%s\n", row[0], row[1]); err != nil {
 			return
@@ -407,7 +411,7 @@ func (cli *cli) resetCommand() *cobra.Command {
 	)
 	command := &cobra.Command{
 		Use:   "reset",
-		Short: "Delete the local data, restart the stack and apply every migration",
+		Short: "Delete the local data, restart the stack, apply every migration and load the seed",
 		Args:  cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			config, secrets, local, err := cli.load()
@@ -437,7 +441,11 @@ func (cli *cli) resetCommand() *cobra.Command {
 			}
 			if !profile.HasProjectDatabase() {
 				cli.printf("The auth profile has no database for the project: no migration was applied.\n")
-				return cli.redeploy(command.Context(), withoutFunctions)
+				if err := cli.redeploy(command.Context(), withoutFunctions); err != nil {
+					return err
+				}
+				_, err := cli.createSeedUsers(command.Context(), config, secrets)
+				return err
 			}
 			if err := cli.push(command.Context(), config, secrets, pushOptions{}); err != nil {
 				return err
@@ -446,7 +454,11 @@ func (cli *cli) resetCommand() *cobra.Command {
 			if err := cli.redeploy(command.Context(), withoutFunctions); err != nil {
 				return err
 			}
-			return cli.seed(command.Context(), config, secrets)
+			users, err := cli.createSeedUsers(command.Context(), config, secrets)
+			if err != nil {
+				return err
+			}
+			return cli.seed(command.Context(), config, secrets, users)
 		},
 	}
 	command.Flags().BoolVar(&confirmed, "yes", false, "do not ask for confirmation")
@@ -482,8 +494,30 @@ func resetProfile(local *stack.Stack, name string) (stack.Profile, error) {
 	return stack.ParseProfile(name)
 }
 
+// createSeedUsers creates the users of seed.users through Auth, which checks and hashes their
+// password: seed.sql cannot write the auth schema. It stops at the first one that Auth refuses.
+func (cli *cli) createSeedUsers(ctx context.Context, config project.Config, secrets project.Secrets) ([]migration.SeedUser, error) {
+	if len(config.Seed.Users) == 0 {
+		return nil, nil
+	}
+	client := auth.NewClient(project.LocalAPIURL(config), secrets.ServiceRoleKey)
+	users := make([]migration.SeedUser, 0, len(config.Seed.Users))
+	for _, user := range config.Seed.Users {
+		id, err := client.CreateUser(ctx, auth.User{
+			Email: user.Email, Password: secrets.SeedUsersPassword,
+			UserMetadata: user.UserMetadata, AppMetadata: user.AppMetadata,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("create the users of seed.users, %s was not loaded: %s: %w", project.SeedFile, user.Email, err)
+		}
+		users = append(users, migration.SeedUser{Email: user.Email, ID: id})
+	}
+	cli.printf("seed: created %d users\n", len(users))
+	return users, nil
+}
+
 // seed loads baseveo/seed.sql, when the project has one, after the migrations of db reset.
-func (cli *cli) seed(ctx context.Context, config project.Config, secrets project.Secrets) error {
+func (cli *cli) seed(ctx context.Context, config project.Config, secrets project.Secrets, users []migration.SeedUser) error {
 	content, err := os.ReadFile(filepath.Join(cli.root, filepath.FromSlash(project.SeedFile))) //nolint:gosec // the user picks their own project root
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -496,7 +530,7 @@ func (cli *cli) seed(ctx context.Context, config project.Config, secrets project
 		return err
 	}
 	defer pool.Close()
-	if err := migration.Seed(ctx, pool, string(content)); err != nil {
+	if err := migration.Seed(ctx, pool, string(content), users); err != nil {
 		return fmt.Errorf("load %s, none of it was loaded: %w", project.SeedFile, err)
 	}
 	cli.printf("seed: applied %s\n", project.SeedFile)

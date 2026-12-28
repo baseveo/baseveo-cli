@@ -92,7 +92,7 @@ jobs:
       - name: Allow the sandbox of edge functions in AppArmor
         run: sudo apparmor_parser --replace internal/stack/functions-apparmor.profile
       - name: Test the profiles and edge functions
-        run: BASEVEO_CLI_TEST_SOURCE="$RUNNER_TEMP/sources" go test -race -count=1 -tags integration -run 'Profile|SlowService' ./internal/command
+        run: BASEVEO_CLI_TEST_SOURCE="$RUNNER_TEMP/sources" go test -race -count=1 -tags integration -run 'Profile|SlowService|SeedUsers' ./internal/command
       # The action itself, with the CLI of this commit in place of a release, and the functions image
       # of the same sources.
       - name: Prepare a release and a project for the action

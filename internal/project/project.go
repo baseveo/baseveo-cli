@@ -57,6 +57,7 @@ type Config struct {
 	API       APIConfig      `yaml:"api"`
 	Database  DatabaseConfig `yaml:"db"`
 	Auth      AuthConfig     `yaml:"auth"`
+	Seed      SeedConfig     `yaml:"seed,omitempty"`
 }
 
 // AuthConfig configures the auth service of the local stack.
@@ -121,6 +122,7 @@ func (config Config) Validate() error {
 	if !schemaPattern.MatchString(config.Database.Schema) {
 		problems = append(problems, errors.New("db.schema must be lowercase letters, digits and underscores"))
 	}
+	problems = append(problems, config.Seed.problems()...)
 	if len(problems) > 0 {
 		return fmt.Errorf("%w: %w", ErrInvalidConfig, errors.Join(problems...))
 	}
@@ -193,6 +195,9 @@ type Secrets struct {
 	FunctionsDatabasePassword string
 	FunctionsServiceSecret    string
 	FunctionsEncryptionKey    string
+	// SeedUsersPassword is the password of every user of seed.users, for signing in to an
+	// application under development. No service gets it.
+	SeedUsersPassword string
 }
 
 // secretKind says how a secret is drawn.
@@ -245,6 +250,7 @@ var secretSpecs = []secretSpec{
 	{name: "FUNCTIONS_DB_PASSWORD", kind: password, addedLater: true},
 	{name: "FUNCTIONS_SERVICE_SECRET", kind: key, addedLater: true},
 	{name: "FUNCTIONS_ENCRYPTION_KEY", kind: encryptionKey, addedLater: true},
+	{name: "SEED_USERS_PASSWORD", kind: password, addedLater: true},
 }
 
 func (secrets *Secrets) byName() map[string]*string {
@@ -269,6 +275,7 @@ func (secrets *Secrets) byName() map[string]*string {
 		"FUNCTIONS_DB_PASSWORD":     &secrets.FunctionsDatabasePassword,
 		"FUNCTIONS_SERVICE_SECRET":  &secrets.FunctionsServiceSecret,
 		"FUNCTIONS_ENCRYPTION_KEY":  &secrets.FunctionsEncryptionKey,
+		"SEED_USERS_PASSWORD":       &secrets.SeedUsersPassword,
 	}
 }
 
@@ -442,6 +449,9 @@ const SeedTemplate = `-- Sample rows for local development. baseveo db reset loa
 -- baseveo db dump --data-only writes rows in this form, for example:
 --
 -- INSERT INTO public.todos (title) VALUES ('milk'), ('bread');
+--
+-- The test users listed under seed.users in config.yaml are created before, and the
+-- temporary table seed_users (email, id) gives their IDs.
 `
 
 // Scaffold lists the files baseveo init creates.
