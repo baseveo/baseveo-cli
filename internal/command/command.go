@@ -454,6 +454,9 @@ func (cli *cli) resetCommand() *cobra.Command {
 			if err := cli.redeploy(command.Context(), withoutFunctions); err != nil {
 				return err
 			}
+			if err := cli.checkSeedUsers(command.Context(), config, secrets); err != nil {
+				return err
+			}
 			users, err := cli.createSeedUsers(command.Context(), config, secrets)
 			if err != nil {
 				return err
@@ -492,6 +495,20 @@ func resetProfile(local *stack.Stack, name string) (stack.Profile, error) {
 		return local.Profile()
 	}
 	return stack.ParseProfile(name)
+}
+
+// checkSeedUsers refuses seed.users in a project that has a table seed_users, before any user is
+// created.
+func (cli *cli) checkSeedUsers(ctx context.Context, config project.Config, secrets project.Secrets) error {
+	if len(config.Seed.Users) == 0 {
+		return nil
+	}
+	pool, err := cli.connect(ctx, config, secrets)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return migration.CheckSeedUsers(ctx, pool)
 }
 
 // createSeedUsers creates the users of seed.users through Auth, which checks and hashes their
