@@ -1,6 +1,7 @@
 package project_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -73,4 +74,40 @@ func TestAnOlderProjectGetsASeedUsersPassword(t *testing.T) {
 	assert.Equal(t, []string{"SEED_USERS_PASSWORD"}, added)
 	// Auth asks for 15 characters by default.
 	assert.Len(t, completed.SeedUsersPassword, 48)
+}
+
+func TestSeedUserMetadataKeepTheTextOfDates(t *testing.T) {
+	tests := []struct {
+		name     string
+		metadata string
+		want     string
+	}{
+		{name: "date", metadata: "{ birthday: 2000-01-31 }", want: `{"birthday":"2000-01-31"}`},
+		{name: "date and time", metadata: "{ seen: 2026-12-28T07:55:00+01:00 }", want: `{"seen":"2026-12-28T07:55:00+01:00"}`},
+		{name: "date and time with a space", metadata: "{ seen: 2026-12-28 07:55:00 }", want: `{"seen":"2026-12-28 07:55:00"}`},
+		{name: "nested", metadata: "{ pet: { born: 2020-02-29 }, days: [2026-01-01, { off: 2026-05-01 }] }", want: `{"pet":{"born":"2020-02-29"},"days":["2026-01-01",{"off":"2026-05-01"}]}`},
+		{name: "key", metadata: "{ days: { 2026-01-01: off } }", want: `{"days":{"2026-01-01":"off"}}`},
+		{name: "alias", metadata: "{ first: &day 2026-01-01, last: *day }", want: `{"first":"2026-01-01","last":"2026-01-01"}`},
+		{name: "quoted date", metadata: `{ birthday: "2000-01-31" }`, want: `{"birthday":"2000-01-31"}`},
+		{name: "other values", metadata: "{ age: 26, score: 1.5, admin: true, team: null }", want: `{"age":26,"score":1.5,"admin":true,"team":null}`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config, err := project.ParseConfig([]byte("project_id: notes\nseed:\n  users:\n    - email: alice@example.test\n" +
+				"      user_metadata: " + test.metadata + "\n      app_metadata: " + strings.ReplaceAll(strings.ReplaceAll(test.metadata, "&day", "&other"), "*day", "*other") + "\n"))
+
+			require.NoError(t, err)
+			for _, metadata := range []project.Metadata{config.Seed.Users[0].UserMetadata, config.Seed.Users[0].AppMetadata} {
+				encoded, err := json.Marshal(metadata)
+				require.NoError(t, err)
+				assert.JSONEq(t, test.want, string(encoded))
+			}
+		})
+	}
+}
+
+func TestSeedUserMetadataRefuseAnAliasOfThemselves(t *testing.T) {
+	_, err := project.ParseConfig([]byte("project_id: notes\nseed:\n  users:\n    - email: alice@example.test\n      user_metadata: &loop { again: *loop }\n"))
+
+	require.ErrorIs(t, err, project.ErrInvalidConfig)
 }
