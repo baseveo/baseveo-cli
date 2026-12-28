@@ -151,6 +151,7 @@ var complete = project.Secrets{
 	AuthServiceSecret: "auth-gateway", RestServiceSecret: "rest-gateway", RealtimeServiceSecret: "realtime-gateway",
 	StorageServiceSecret: "storage-gateway", MetaServiceSecret: "meta-gateway", MFAEncryptionKey: "mfa", SSRApplicationKey: "ssr",
 	FunctionsDatabasePassword: "functions", FunctionsServiceSecret: "functions-gateway", FunctionsEncryptionKey: "functions-key",
+	SeedUsersPassword: "seed",
 }
 
 // addedLater are the secrets that projects created by the first CLI releases lack.
@@ -158,6 +159,7 @@ var addedLater = []string{
 	"API_DB_PASSWORD", "AUTH_DB_PASSWORD", "REALTIME_DB_PASSWORD", "AUTHENTICATOR_DB_PASSWORD", "PLATFORM_DB_PASSWORD", "JWT_SIGNING_KEY", "JWT_PUBLIC_KEYS",
 	"AUTH_SERVICE_SECRET", "REST_SERVICE_SECRET", "REALTIME_SERVICE_SECRET", "STORAGE_SERVICE_SECRET", "META_SERVICE_SECRET",
 	"MFA_ENCRYPTION_KEY", "SSR_APPLICATION_KEY", "FUNCTIONS_DB_PASSWORD", "FUNCTIONS_SERVICE_SECRET", "FUNCTIONS_ENCRYPTION_KEY",
+	"SEED_USERS_PASSWORD",
 }
 
 func TestSecretsSurviveAnEncodeParseRoundTrip(t *testing.T) {
@@ -194,6 +196,7 @@ func TestCompleteSecretsDrawsOnlyTheMissingSecrets(t *testing.T) {
 	assert.Equal(t, []string{
 		"AUTHENTICATOR_DB_PASSWORD", "PLATFORM_DB_PASSWORD", "JWT_SIGNING_KEY", "JWT_PUBLIC_KEYS", "AUTH_SERVICE_SECRET", "REALTIME_SERVICE_SECRET", "STORAGE_SERVICE_SECRET",
 		"META_SERVICE_SECRET", "MFA_ENCRYPTION_KEY", "SSR_APPLICATION_KEY", "FUNCTIONS_DB_PASSWORD", "FUNCTIONS_SERVICE_SECRET", "FUNCTIONS_ENCRYPTION_KEY",
+		"SEED_USERS_PASSWORD",
 	}, added)
 	assert.Regexp(t, `^[A-Za-z0-9_-]{64}$`, completed.AuthServiceSecret)
 	assert.Regexp(t, `^[A-Za-z0-9_-]{64}$`, completed.MetaServiceSecret)

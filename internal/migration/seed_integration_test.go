@@ -37,7 +37,7 @@ func seedPool(t *testing.T) *pgxpool.Pool {
 func TestSeedRunsEveryStatementOfTheFile(t *testing.T) {
 	pool := seedPool(t)
 
-	err := migration.Seed(t.Context(), pool, "INSERT INTO public.seed_tests VALUES ('milk');\nINSERT INTO public.seed_tests VALUES ('bread');\n")
+	err := migration.Seed(t.Context(), pool, "INSERT INTO public.seed_tests VALUES ('milk');\nINSERT INTO public.seed_tests VALUES ('bread');\n", nil)
 
 	require.NoError(t, err)
 	var rows int
@@ -48,7 +48,7 @@ func TestSeedRunsEveryStatementOfTheFile(t *testing.T) {
 func TestSeedKeepsNothingWhenAStatementFails(t *testing.T) {
 	pool := seedPool(t)
 
-	err := migration.Seed(t.Context(), pool, "INSERT INTO public.seed_tests VALUES ('milk');\nINSERT INTO public.seed_tests VALUES (NULL);\n")
+	err := migration.Seed(t.Context(), pool, "INSERT INTO public.seed_tests VALUES ('milk');\nINSERT INTO public.seed_tests VALUES (NULL);\n", nil)
 
 	require.Error(t, err)
 	var rows int
@@ -59,5 +59,45 @@ func TestSeedKeepsNothingWhenAStatementFails(t *testing.T) {
 func TestTheSeedTemplateLoadsAsIs(t *testing.T) {
 	pool := seedPool(t)
 
-	assert.NoError(t, migration.Seed(t.Context(), pool, project.SeedTemplate))
+	assert.NoError(t, migration.Seed(t.Context(), pool, project.SeedTemplate, nil))
+}
+
+func TestSeedFindsTheIDsOfTheUsers(t *testing.T) {
+	pool := seedPool(t)
+	users := []migration.SeedUser{
+		{Email: "alice@example.test", ID: "00000000-0000-0000-0000-00000000000a"},
+		{Email: "bruno@example.test", ID: "00000000-0000-0000-0000-00000000000b"},
+	}
+
+	err := migration.Seed(t.Context(), pool, "INSERT INTO public.seed_tests SELECT id FROM seed_users WHERE email = 'bruno@example.test';", users)
+
+	require.NoError(t, err)
+	var title string
+	require.NoError(t, pool.QueryRow(t.Context(), "SELECT title FROM public.seed_tests").Scan(&title))
+	assert.Equal(t, users[1].ID, title)
+}
+
+func TestSeedWithoutUsersFindsAnEmptyTableThatDoesNotStay(t *testing.T) {
+	pool := seedPool(t)
+	const sql = "INSERT INTO public.seed_tests SELECT email FROM seed_users;"
+
+	// Twice: the table of the first run would make the second one fail.
+	for range 2 {
+		require.NoError(t, migration.Seed(t.Context(), pool, sql, nil))
+	}
+
+	var rows int
+	require.NoError(t, pool.QueryRow(t.Context(), "SELECT count(*) FROM public.seed_tests").Scan(&rows))
+	assert.Zero(t, rows)
+	var table *string
+	require.NoError(t, pool.QueryRow(t.Context(), "SELECT to_regclass('seed_users')::text").Scan(&table))
+	assert.Nil(t, table)
+}
+
+func TestSeedReportsTheLineOfTheFile(t *testing.T) {
+	pool := seedPool(t)
+
+	err := migration.Seed(t.Context(), pool, "-- users\nSELECT id FROM seed_users;\nINVALID;\n", []migration.SeedUser{{Email: "alice@example.test", ID: "00000000-0000-0000-0000-00000000000a"}})
+
+	assert.ErrorContains(t, err, "line 3")
 }

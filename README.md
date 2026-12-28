@@ -17,7 +17,7 @@ baseveo start     # runs the project's stack and prints its URL and keys
 `init` writes:
 
 - `baseveo/config.yaml`, to commit: project identifier, local ports (API 54400, Postgres 54401; Studio takes the API's port + 2, 54402), exposed schema (`public`) and, under `auth`, `anonymous_sign_in` (`false` by default; `true` turns on anonymous sign-in);
-- `baseveo/.env`, mode `0600` and ignored by git: Postgres passwords, the key pair that signs access tokens (`JWT_SIGNING_KEY`, for auth only, and `JWT_PUBLIC_KEYS`, for auth, gateway and realtime), `anon` and `service_role` keys, the gateway's secrets for each service, the `MFA_ENCRYPTION_KEY` that encrypts second factors (for auth only), the `SSR_APPLICATION_KEY` of a [server-rendered application](#server-rendered-applications), the password, the gateway's secret and the encryption key of [edge functions](#edge-functions), all drawn at random for this project. To rotate the MFA key, follow the auth service's steps: add `MFA_ENCRYPTION_KEYS` (other keys as `ID:key`, comma separated) and `MFA_ENCRYPTION_KEY_ID` to this file, which the local stack passes to auth only. Keep `MFA_ENCRYPTION_KEY` there, even once nothing needs it: when it is missing, the CLI draws a new one;
+- `baseveo/.env`, mode `0600` and ignored by git: Postgres passwords, the key pair that signs access tokens (`JWT_SIGNING_KEY`, for auth only, and `JWT_PUBLIC_KEYS`, for auth, gateway and realtime), `anon` and `service_role` keys, the gateway's secrets for each service, the `MFA_ENCRYPTION_KEY` that encrypts second factors (for auth only), the `SSR_APPLICATION_KEY` of a [server-rendered application](#server-rendered-applications), the password, the gateway's secret and the encryption key of [edge functions](#edge-functions), and the `SEED_USERS_PASSWORD` of the [test users](#test-users), all drawn at random for this project. To rotate the MFA key, follow the auth service's steps: add `MFA_ENCRYPTION_KEYS` (other keys as `ID:key`, comma separated) and `MFA_ENCRYPTION_KEY_ID` to this file, which the local stack passes to auth only. Keep `MFA_ENCRYPTION_KEY` there, even once nothing needs it: when it is missing, the CLI draws a new one;
 - `baseveo/.gitignore`, `baseveo/migrations/` and `baseveo/seed.sql`, sample rows that `db reset` loads (only comments at first).
 
 No service connects to Postgres as a superuser. `start` first runs Postgres, then the `10-baseveo-users.sh` script (the same as in `baseveo-infra`), which creates the `anon`, `authenticated` and `service_role` roles and six users:
@@ -64,7 +64,7 @@ To try a CAPTCHA locally, add `CAPTCHA_PROVIDER` (`turnstile` or `hcaptcha`) and
 | `baseveo status` | Container status, profile, URLs and keys |
 | `baseveo migration new <name>` | Creates `baseveo/migrations/<UTC date>_<name>.sql` |
 | `baseveo db push [--remote] [--yes] [--dry-run]` | Applies pending migrations, all in one transaction, to the local database or with `--remote` to a server's (see [Production](#production)); `--dry-run` only lists them |
-| `baseveo db reset [--yes] [--profile name] [--source folder]` | Deletes rows, users and files, restarts the stack, with the profile of the last `start` by default, and applies all migrations, then `baseveo/seed.sql` |
+| `baseveo db reset [--yes] [--profile name] [--source folder]` | Deletes rows, users and files, restarts the stack, with the profile of the last `start` by default, and applies all migrations, creates the [test users](#test-users), then loads `baseveo/seed.sql` |
 | `baseveo db dump [--data-only] [--schema name] [--file path]` | Writes the schema of the project's tables, or their rows as `INSERT` statements, as SQL |
 | `baseveo gen types [-o file]` | Writes a zod schema and a type per table and view of the exposed schema |
 | `baseveo functions new\|serve\|check\|deploy\|list\|versions\|rollback\|secrets\|logs\|enable\|disable\|download\|delete` | Writes, runs and deploys [edge functions](#edge-functions), on the local stack or with `--remote` on a server |
@@ -241,16 +241,35 @@ Any other CI runs the same two commands, with Docker: `baseveo functions check`,
 
 `baseveo db reset` loads `baseveo/seed.sql` after the migrations, in one transaction: on an error, none of it is loaded, and the database keeps the migrations and any rows they created. It runs as `baseveo_api`, like the migrations, so it writes the project's tables but not the `auth` schema. `db push` does not load it: the rows would be added again on every push. A project without `seed.sql` (created by an older CLI) skips this step.
 
-Create test users after reset through the Auth admin API so Auth enforces its password policy and hashes the password. Run this example in a local server-side Node.js script with the project's `SERVICE_ROLE_KEY` and a test-only `TEST_PASSWORD` in the environment. Keep both out of browser code and version control.
+### Test users
 
-```js
-const response = await fetch('http://127.0.0.1:54400/auth/v1/admin/users', {
-  method: 'POST',
-  headers: { apikey: process.env.SERVICE_ROLE_KEY, 'Content-Type': 'application/json' },
-  body: JSON.stringify({ email: 'tester@example.com', password: process.env.TEST_PASSWORD }),
-});
-if (!response.ok) throw new Error(`Creating the test user failed with HTTP ${response.status}`);
+List them under `seed.users` in `baseveo/config.yaml`. `email` is required:
+
+```yaml
+seed:
+  users:
+    - email: alice@example.test
+      user_metadata: { name: Alice }
+    - email: bruno@example.test
+      app_metadata: { plan: pro }
 ```
+
+`db reset` creates them through Auth, after the migrations and before `seed.sql`. They all sign in with `SEED_USERS_PASSWORD`, from `baseveo/.env`, which `start` and `status` show. `seed.sql` finds their IDs in the temporary table `seed_users (email, id)`, empty when the project has no test users:
+
+```sql
+INSERT INTO organizations (name) VALUES ('Acme');
+INSERT INTO memberships (organization_id, user_id, role)
+SELECT organizations.id, seed_users.id, 'owner'
+FROM organizations, seed_users
+WHERE organizations.name = 'Acme' AND seed_users.email = 'alice@example.test';
+```
+
+- Metadata have the limits of Auth, in JSON: 1 KiB for `user_metadata`, 512 bytes for `app_metadata` with the `provider` keys that Auth adds. An invalid entry stops every command before it does anything.
+- When Auth refuses a user, `db reset` stops before `seed.sql` and gives the reason. Run it again once fixed: it starts from an empty database.
+- With the `auth` profile, the users are created, but `seed.sql` is not loaded.
+- `db push` never creates them, on this machine or on a server.
+
+### Dump
 
 `baseveo db dump` runs `pg_dump` inside the stack's Postgres, as `baseveo_api`, so no Postgres client is needed. It exports all application schemas, including those outside the configured API schema. Repeat `--schema name` to select exact application schema names. Internal, system and extension-owned schemas are excluded, including `auth` and `storage`: users, their password hashes and file records stay out. By default it writes the schema, for example to turn tables made in Studio into a migration; `--data-only` writes the rows as `INSERT` statements, ready for `seed.sql`:
 
@@ -341,10 +360,10 @@ docker stop baseveo-cli-test-db
 
 Set `BASEVEO_CLI_TEST_DUMP=1` for the additional Compose tests in `make test-integration`: a dump replayed with `db reset`, and `db push --remote`. Each creates a separate random project, starts only PostgreSQL 18 and removes the test volumes. CI enables it.
 
-Set `BASEVEO_CLI_TEST_SOURCE` to a folder that holds `baseveo-infra` and the service repositories to test the [profiles](#profiles) too: the same services and checks as in `baseveo-infra`, changes of profile with their data, a slow service and a broken one, and [edge functions](#edge-functions), on a machine that can isolate them. The images are built from that folder. The `profiles` CI job runs these tests with the `main` branch of each repository:
+Set `BASEVEO_CLI_TEST_SOURCE` to a folder that holds `baseveo-infra` and the service repositories to test the [profiles](#profiles) too: the same services and checks as in `baseveo-infra`, changes of profile with their data, a slow service and a broken one, [test users](#test-users), and [edge functions](#edge-functions), on a machine that can isolate them. The images are built from that folder. The `profiles` CI job runs these tests with the `main` branch of each repository:
 
 ```bash
-BASEVEO_CLI_TEST_SOURCE=~/code/baseveo go test -count=1 -tags integration -run 'Profile|SlowService' ./internal/command
+BASEVEO_CLI_TEST_SOURCE=~/code/baseveo go test -count=1 -tags integration -run 'Profile|SlowService|SeedUsers' ./internal/command
 ```
 
 ## License
