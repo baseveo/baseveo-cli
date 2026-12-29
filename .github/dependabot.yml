@@ -16,6 +16,22 @@ updates:
         update-types: [minor, patch]
     commit-message:
       prefix: "chore(deps)"
+  # Postgres image of the local stack. A major version needs a migration of the data: never proposed here.
+  - package-ecosystem: docker
+    directory: /internal/stack/postgres
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+    groups:
+      docker-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "chore(deps)"
   # actions and reusable workflows, pinned by SHA
   - package-ecosystem: github-actions
     directory: /

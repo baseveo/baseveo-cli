@@ -14,7 +14,7 @@ x-readiness: &readiness
 
 services:
   postgres:
-    image: postgres:18
+    image: {{.PostgresImage}}
     environment:
       # The users of the services that this profile leaves out cannot log in.
       BASEVEO_PROFILE: {{.Profile}}
