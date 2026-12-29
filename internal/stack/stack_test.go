@@ -294,6 +294,13 @@ func TestPostgresGetsThePasswordsTheUsersScriptRequires(t *testing.T) {
 	}
 }
 
+func TestPostgresRunsANamedMinorVersion(t *testing.T) {
+	postgres := render(t, stack.Images{Tag: "latest"}).Services["postgres"]
+
+	assert.Regexp(t, `^postgres:18\.\d+$`, postgres.Image)
+	assert.Equal(t, stack.PostgresImage, postgres.Image)
+}
+
 func TestPostgresMountsTheUsersScriptFolderAsItsInitScripts(t *testing.T) {
 	postgres := render(t, stack.Images{Tag: "latest"}).Services["postgres"]
 	local := stack.New("/app", project.NewConfig("notes"), &recordingDocker{})

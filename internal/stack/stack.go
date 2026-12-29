@@ -34,6 +34,23 @@ const usersScriptName = "10-baseveo-users.sh"
 // usersScriptInContainer is where the Compose file mounts UsersScript in the postgres container.
 const usersScriptInContainer = "/docker-entrypoint-initdb.d/" + usersScriptName
 
+//go:embed postgres/Dockerfile
+var postgresDockerfile string
+
+// PostgresImage is the image of the stack's database, with its minor version.
+var PostgresImage = baseImage(postgresDockerfile)
+
+// baseImage reads the image named by the FROM line of a Dockerfile.
+func baseImage(dockerfile string) string {
+	for line := range strings.Lines(dockerfile) {
+		if image, found := strings.CutPrefix(line, "FROM "); found {
+			return strings.TrimSpace(image)
+		}
+	}
+	// The file is part of the binary, and a test reads it.
+	panic("no FROM line in postgres/Dockerfile")
+}
+
 // Images says where the service images come from.
 type Images struct {
 	// Tag of the published images, such as v0.1.0; latest for a development CLI.
@@ -95,6 +112,9 @@ func (values composeValues) FunctionsImage() string {
 	}
 	return "    image: " + FunctionsImage(values.images)
 }
+
+// PostgresImage gives the template the image of the database.
+func (values composeValues) PostgresImage() string { return PostgresImage }
 
 // Image writes the image or build line of a service, indented for the template.
 func (values composeValues) Image(service string) string {

@@ -131,7 +131,7 @@ func (stack *Stack) PrepareFunctions(ctx context.Context) (Host, error) {
 		return host, nil
 	}
 	// The image of the stack's database, only to see whether Docker finds the profile.
-	if _, err := stack.docker.Capture(ctx, "run", "--rm", "--network", "none", "--security-opt", "apparmor="+appArmorProfile, "--entrypoint", "true", "postgres:18"); err != nil {
+	if _, err := stack.docker.Capture(ctx, "run", "--rm", "--network", "none", "--security-opt", "apparmor="+appArmorProfile, "--entrypoint", "true", PostgresImage); err != nil {
 		profile := filepath.Join(folder, "functions-apparmor.profile")
 		return host, fmt.Errorf("%w. Load it once, then run this command again:\n\n"+
 			"  sudo install -m 0644 %q /etc/apparmor.d/%s\n  sudo apparmor_parser --replace /etc/apparmor.d/%s",
