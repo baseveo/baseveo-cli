@@ -1,4 +1,4 @@
-.PHONY: build test test-integration lint check licenses release
+.PHONY: build test test-integration lint check licenses docs release
 
 build:
 	go build -o bin/baseveo ./cmd/baseveo
@@ -20,6 +20,13 @@ check: lint test build
 # to go.mod.
 licenses:
 	go test ./internal/licenses -run TestModulesMatchGoMod -update
+
+# Copies the documentation of the website into what baseveo mcp searches: run it before a release,
+# from a checkout of baseveo-site on main.
+SITE ?= ../baseveo-site
+
+docs:
+	go run ./internal/docs/generate $(SITE) internal/docs/pages.txt
 
 # Release binaries for every supported platform, in dist/<VERSION>/ with SHA256SUMS. VERSION
 # is the git tag, such as v0.3.0: the CLI then runs the service images of that same tag.

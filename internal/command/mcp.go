@@ -21,6 +21,7 @@ import (
 	"github.com/baseveo/baseveo-go/callerrole"
 	"github.com/baseveo/baseveo-go/migrate"
 
+	"github.com/baseveo/baseveo-cli/internal/docs"
 	"github.com/baseveo/baseveo-cli/internal/inspect"
 	"github.com/baseveo/baseveo-cli/internal/migration"
 	"github.com/baseveo/baseveo-cli/internal/project"
@@ -32,6 +33,10 @@ const (
 	mcpMaxRows     = 1000
 	mcpMaxBytes    = 100_000
 	mcpDefaultLogs = 20
+	mcpMaxCases    = 50
+	mcpCaseRows    = 20
+	mcpDocsMatches = 10
+	mcpDocsBytes   = 8_000
 )
 
 //go:embed mcp_instructions.md
@@ -82,8 +87,10 @@ func (cli *cli) mcpServer() *mcp.Server {
 	addTool(server, tools, "status", "State of the local stack: services, URLs, and the anon key an application connects with.", tools.status)
 	addTool(server, tools, "schema", "SQL definition of the application's schemas: tables, constraints, indexes, functions, grants and row level security policies.", tools.schema)
 	addTool(server, tools, "migrations", "The project's migrations and whether the local database applied them: applied, pending, changed (edited after it was applied), missing (applied, without a file) or unverified (applied before digests were recorded).", tools.migrations)
-	addTool(server, tools, "query", "Run one SQL statement in a read-only transaction, as the owner of the tables: it bypasses row level security. Use query_as to see what a user of the API sees.", tools.query)
-	addTool(server, tools, "query_as", "Test row level security: run one SQL statement, writes included, as a caller of the API, then roll it back. Sequences keep the values they gave.", tools.queryAs)
+	addTool(server, tools, "query", "Run one SQL statement in a read-only transaction, as the owner of the tables: it bypasses row level security. Use test_access to see what a user of the API sees.", tools.query)
+	addTool(server, tools, "test_access", "Test row level security: insert sample rows as the owner of the tables (setup), then try statements, writes included, as different callers of the API (cases). Each case starts from the rows of setup, and everything is rolled back. Works on an empty database; no need for psql. Sequences keep the values they gave.", tools.testAccess)
+	addTool(server, tools, "check", "Audit the exposed schema: tables, views and functions that bypass row level security, policies that trust what users write, missing grants and policies, foreign keys without an index. Run it after every schema change.", tools.check)
+	addTool(server, tools, "docs", "Search the Baseveo documentation, at the version of this CLI: SDK, authentication, policies, storage, realtime, edge functions, framework guides. Use it before writing code for Baseveo: its API differs from Supabase's.", tools.docs)
 	addTool(server, tools, "function_logs", "Last calls of the deployed edge functions that wrote something or failed, and those in the background, with their output.", tools.functionLogs)
 	return server
 }
@@ -145,14 +152,43 @@ type (
 		MaxRows int    `json:"max_rows,omitempty" jsonschema:"rows to return, 100 by default and 1000 at most"`
 	}
 
-	queryAsInput struct {
-		SQL          string         `json:"sql" jsonschema:"one statement"`
+	accessInput struct {
+		Setup string       `json:"setup,omitempty" jsonschema:"SQL that adds the sample rows, several statements allowed, run as the owner of the tables: it bypasses row level security"`
+		Cases []accessCase `json:"cases" jsonschema:"what to try, 50 at most"`
+	}
+
+	accessCase struct {
+		Name         string         `json:"name,omitempty" jsonschema:"what the case proves, such as: a stranger cannot read the list"`
 		Role         string         `json:"role" jsonschema:"anon (no user), authenticated (a signed-in user) or service_role (bypasses row level security)"`
 		UserID       string         `json:"user_id,omitempty" jsonschema:"UUID that baseveo.user_id() returns, required for authenticated; it need not be an existing user"`
 		UserMetadata map[string]any `json:"user_metadata,omitempty" jsonschema:"object that baseveo.user_metadata() returns"`
 		AppMetadata  map[string]any `json:"app_metadata,omitempty" jsonschema:"object that baseveo.app_metadata() returns"`
 		Claims       map[string]any `json:"claims,omitempty" jsonschema:"token claims that baseveo.jwt(), baseveo.aal() and baseveo.is_anonymous() read, such as {\"aal\": \"aal2\"}"`
-		MaxRows      int            `json:"max_rows,omitempty" jsonschema:"rows to return, 100 by default and 1000 at most"`
+		SQL          string         `json:"sql" jsonschema:"one statement, run as this caller"`
+		Verify       string         `json:"verify,omitempty" jsonschema:"one query, run after sql as the owner of the tables, to see what really changed"`
+	}
+
+	accessOutput struct {
+		Cases []accessOutcome `json:"cases"`
+	}
+
+	accessOutcome struct {
+		Name string `json:"name,omitempty"`
+		inspect.Outcome
+	}
+
+	checkOutput struct {
+		Findings []inspect.Finding `json:"findings"`
+	}
+
+	docsInput struct {
+		Query string `json:"query,omitempty" jsonschema:"what to look for, in English, such as: upload a file from the browser"`
+		Page  string `json:"page,omitempty" jsonschema:"instead of query, one page to read, such as guides/files or a /docs/ link found in another page"`
+	}
+
+	docsOutput struct {
+		Pages []docs.Page `json:"pages"`
+		More  []string    `json:"more,omitempty" jsonschema:"other pages that match, to read with page"`
 	}
 
 	logsInput struct {
@@ -252,6 +288,45 @@ func (tools *mcpTools) migrations(ctx context.Context, _ noInput) (migrationsOut
 	return output, nil
 }
 
+func (tools *mcpTools) check(ctx context.Context, _ noInput) (checkOutput, error) {
+	config, err := project.LoadConfig(tools.cli.root)
+	if err != nil {
+		return checkOutput{}, err
+	}
+	pool, err := tools.connect(ctx)
+	if err != nil {
+		return checkOutput{}, err
+	}
+	defer pool.Close()
+	findings, err := inspect.Check(ctx, pool, config.Database.Schema)
+	if findings == nil {
+		findings = []inspect.Finding{}
+	}
+	return checkOutput{Findings: findings}, err
+}
+
+// docs answers with whole pages, which are short: an excerpt would cost a second call.
+func (tools *mcpTools) docs(_ context.Context, input docsInput) (docsOutput, error) {
+	if input.Page != "" {
+		page, found := docs.Read(input.Page)
+		if !found {
+			return docsOutput{}, fmt.Errorf("no page %q: search with query", input.Page)
+		}
+		return docsOutput{Pages: []docs.Page{page}}, nil
+	}
+	output := docsOutput{Pages: []docs.Page{}}
+	size := 0
+	for _, page := range docs.Search(input.Query, mcpDocsMatches) {
+		size += len(page.Text)
+		if len(output.Pages) == 0 || (len(output.More) == 0 && size <= mcpDocsBytes) {
+			output.Pages = append(output.Pages, page)
+		} else {
+			output.More = append(output.More, page.Path)
+		}
+	}
+	return output, nil
+}
+
 func (tools *mcpTools) query(ctx context.Context, input queryInput) (inspect.Result, error) {
 	pool, err := tools.connect(ctx)
 	if err != nil {
@@ -261,22 +336,39 @@ func (tools *mcpTools) query(ctx context.Context, input queryInput) (inspect.Res
 	return inspect.ReadOnly(ctx, pool, input.SQL, mcpLimits(input.MaxRows))
 }
 
-func (tools *mcpTools) queryAs(ctx context.Context, input queryAsInput) (inspect.Result, error) {
-	caller, err := input.caller()
-	if err != nil {
-		return inspect.Result{}, err
+func (tools *mcpTools) testAccess(ctx context.Context, input accessInput) (accessOutput, error) {
+	if len(input.Cases) == 0 || len(input.Cases) > mcpMaxCases {
+		return accessOutput{}, errCases
+	}
+	cases := make([]inspect.Case, 0, len(input.Cases))
+	for position, one := range input.Cases {
+		caller, err := one.caller()
+		if err != nil {
+			return accessOutput{}, fmt.Errorf("case %d: %w", position+1, err)
+		}
+		cases = append(cases, inspect.Case{Caller: caller, SQL: one.SQL, Verify: one.Verify})
 	}
 	pool, err := tools.connect(ctx)
 	if err != nil {
-		return inspect.Result{}, err
+		return accessOutput{}, err
 	}
 	defer pool.Close()
-	return inspect.AsCaller(ctx, pool, caller, input.SQL, mcpLimits(input.MaxRows))
+	outcomes, err := inspect.Access(ctx, pool, input.Setup, cases, inspect.Limits{Rows: mcpCaseRows, Bytes: mcpMaxBytes / len(cases)})
+	if err != nil {
+		return accessOutput{}, err
+	}
+	output := accessOutput{Cases: make([]accessOutcome, 0, len(outcomes))}
+	for position, outcome := range outcomes {
+		output.Cases = append(output.Cases, accessOutcome{Name: input.Cases[position].Name, Outcome: outcome})
+	}
+	return output, nil
 }
+
+var errCases = fmt.Errorf("give 1 to %d cases", mcpMaxCases)
 
 var errAnonUser = errors.New("anon has no user: leave user_id out, or use the role authenticated")
 
-func (input queryAsInput) caller() (callerrole.Caller, error) {
+func (input accessCase) caller() (callerrole.Caller, error) {
 	if input.Role == callerrole.Anonymous && input.UserID != "" {
 		return callerrole.Caller{}, errAnonUser
 	}
