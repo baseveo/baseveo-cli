@@ -68,6 +68,7 @@ To try a CAPTCHA locally, add `CAPTCHA_PROVIDER` (`turnstile` or `hcaptcha`) and
 | `baseveo db dump [--data-only] [--schema name] [--file path]` | Writes the schema of the project's tables, or their rows as `INSERT` statements, as SQL |
 | `baseveo gen types [-o file]` | Writes a zod schema and a type per table and view of the exposed schema |
 | `baseveo functions new\|serve\|check\|deploy\|list\|versions\|rollback\|secrets\|logs\|enable\|disable\|download\|delete` | Writes, runs and deploys [edge functions](#edge-functions), on the local stack or with `--remote` on a server |
+| `baseveo mcp` | Serves the local stack to a [coding assistant](#coding-assistants), which starts this command itself |
 | `baseveo doctor` | Checks that this machine can isolate edge functions |
 | `baseveo licenses` | Prints the licenses of the software the CLI contains |
 
@@ -304,6 +305,40 @@ const { data } = await baseveo.rpc(addTodoFunction, { title: 'milk' }); // data:
 ```
 
 Arguments with a default value are optional. The result is an array for a `SETOF` or `TABLE` function, `null` for `void`, the table's schema for a row type, an object for `OUT` parameters, and a nullable value otherwise; a `record` without declared columns or a composite type other than a table gives `z.unknown()`. The versions of an overloaded function share one definition, with unions. Functions rest cannot call (variadic, unnamed arguments, procedures) are skipped.
+
+## Coding assistants
+
+`baseveo mcp` lets a coding assistant look at the project's local stack through the [Model Context Protocol](https://modelcontextprotocol.io), instead of guessing the schema. It also tells the assistant how Baseveo differs from what it may know, such as `baseveo.user_id()` in policies.
+
+With Claude Code, at the root of the project:
+
+```bash
+claude mcp add baseveo -- npx baseveo mcp
+```
+
+Other assistants take the same command in their settings, often in this form:
+
+```json
+{ "mcpServers": { "baseveo": { "command": "npx", "args": ["baseveo", "mcp"] } } }
+```
+
+An assistant that does not start its servers in the project's folder needs `"--workdir", "/path/to/project"` too.
+
+| Tool | Gives |
+| --- | --- |
+| `status` | Services, URLs and the anon key |
+| `schema` | The SQL of the application's schemas: tables, functions, grants and policies, as `db dump` writes it |
+| `migrations` | Each migration and its state: applied, pending, changed, missing or unverified |
+| `query` | The result of one statement, in a read-only transaction |
+| `query_as` | The result of one statement run as `anon`, a given user or `service_role`, under row level security, then rolled back |
+| `function_logs` | The last calls of the edge functions, as `functions logs` prints them |
+
+`query_as` answers questions such as "can Alice change Bob's row?": it accepts writes, and `UPDATE 0` means that the policies hid the row. The user ID need not be that of an existing user.
+
+- **Local only**: no tool reaches a server, whatever `BASEVEO_DB_URL` and `BASEVEO_URL` hold.
+- **Nothing changes**: Postgres itself refuses writes in `query` and rolls back `query_as`. Only the values a sequence gave are not taken back. To change the schema, the assistant writes a migration and runs `baseveo db push` like you, under the permissions you give its terminal.
+- **No secret in the answers**: neither the `service_role` key nor a password. The rows of your local database do go to the assistant, and to the company that runs its model: do not load production data there.
+- **Limits**: 100 rows by default and 1000 at most, 100 kB, and 10 seconds per statement.
 
 ## Installing
 
