@@ -78,7 +78,7 @@ func NewRoot(environment Environment) *cobra.Command {
 	generateCommand := &cobra.Command{Use: "gen", Short: "Generate code from the database schema"}
 	generateCommand.AddCommand(cli.typesCommand())
 
-	root.AddCommand(migrationCommand, databaseCommand, generateCommand, cli.functionsCommand(), cli.doctorCommand(), cli.licensesCommand())
+	root.AddCommand(migrationCommand, databaseCommand, generateCommand, cli.functionsCommand(), cli.mcpCommand(), cli.doctorCommand(), cli.licensesCommand())
 	return root
 }
 

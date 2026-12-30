@@ -38,7 +38,7 @@ func TestHelpListsTheCommands(t *testing.T) {
 	output, err := run("--help")
 
 	require.NoError(t, err)
-	for _, name := range []string{"init", "start", "stop", "status", "migration", "db", "gen", "functions", "doctor", "licenses"} {
+	for _, name := range []string{"init", "start", "stop", "status", "migration", "db", "gen", "functions", "mcp", "doctor", "licenses"} {
 		assert.Contains(t, output, name)
 	}
 }

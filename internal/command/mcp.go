@@ -1,0 +1,313 @@
+package command
+
+import (
+	"bytes"
+	"context"
+	_ "embed" // for the instructions
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/spf13/cobra"
+
+	"github.com/baseveo/baseveo-go/callerrole"
+	"github.com/baseveo/baseveo-go/migrate"
+
+	"github.com/baseveo/baseveo-cli/internal/inspect"
+	"github.com/baseveo/baseveo-cli/internal/migration"
+	"github.com/baseveo/baseveo-cli/internal/project"
+)
+
+// What a tool returns at most: it ends up in the context of an assistant.
+const (
+	mcpDefaultRows = 100
+	mcpMaxRows     = 1000
+	mcpMaxBytes    = 100_000
+	mcpDefaultLogs = 20
+)
+
+//go:embed mcp_instructions.md
+var mcpInstructions string
+
+func (cli *cli) mcpCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "mcp",
+		Short: "Serve the local stack to a coding assistant, over the Model Context Protocol",
+		Long: "Serve the local stack to a coding assistant, over the Model Context Protocol on standard input and output.\n" +
+			"The assistant starts this command itself. Its tools read the local stack only and change nothing.",
+		Args: cobra.NoArgs,
+		RunE: func(command *cobra.Command, _ []string) error {
+			err := cli.mcpServer().Run(command.Context(), &mcp.IOTransport{
+				Reader: io.NopCloser(cli.environment.Stdin),
+				Writer: unclosed{cli.environment.Stdout},
+			})
+			if command.Context().Err() != nil {
+				// Stopped by a signal, the usual end of a server.
+				return nil
+			}
+			return err
+		},
+	}
+}
+
+// unclosed leaves standard output open when the session ends.
+type unclosed struct{ io.Writer }
+
+func (unclosed) Close() error { return nil }
+
+// mcpTools are the tools of baseveo mcp.
+type mcpTools struct {
+	// cli prints nothing: standard output only carries the protocol.
+	cli *cli
+	// mutex runs one tool at a time: they may complete baseveo/.env.
+	mutex sync.Mutex
+}
+
+func (cli *cli) mcpServer() *mcp.Server {
+	quiet := *cli
+	quiet.environment.Stdin = strings.NewReader("")
+	quiet.environment.Stdout = io.Discard
+	tools := &mcpTools{cli: &quiet}
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "baseveo", Version: cli.environment.Version},
+		&mcp.ServerOptions{Instructions: mcpInstructions, Capabilities: &mcp.ServerCapabilities{}})
+	addTool(server, tools, "status", "State of the local stack: services, URLs, and the anon key an application connects with.", tools.status)
+	addTool(server, tools, "schema", "SQL definition of the application's schemas: tables, constraints, indexes, functions, grants and row level security policies.", tools.schema)
+	addTool(server, tools, "migrations", "The project's migrations and whether the local database applied them: applied, pending, changed (edited after it was applied), missing (applied, without a file) or unverified (applied before digests were recorded).", tools.migrations)
+	addTool(server, tools, "query", "Run one SQL statement in a read-only transaction, as the owner of the tables: it bypasses row level security. Use query_as to see what a user of the API sees.", tools.query)
+	addTool(server, tools, "query_as", "Test row level security: run one SQL statement, writes included, as a caller of the API, then roll it back. Sequences keep the values they gave.", tools.queryAs)
+	addTool(server, tools, "function_logs", "Last calls of the deployed edge functions that wrote something or failed, and those in the background, with their output.", tools.functionLogs)
+	return server
+}
+
+// addTool registers a tool that runs alone and changes nothing.
+func addTool[In, Out any](server *mcp.Server, tools *mcpTools, name, description string, run func(context.Context, In) (Out, error)) {
+	closed := false
+	mcp.AddTool(server, &mcp.Tool{
+		Name: name, Description: description,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closed},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input In) (*mcp.CallToolResult, Out, error) {
+		tools.mutex.Lock()
+		defer tools.mutex.Unlock()
+		output, err := run(ctx, input)
+		return nil, output, err
+	})
+}
+
+type (
+	noInput struct{}
+
+	textOutput struct {
+		Text      string `json:"text"`
+		Truncated bool   `json:"truncated" jsonschema:"true when the end of the text was left out"`
+	}
+
+	statusOutput struct {
+		ProjectID     string          `json:"project_id"`
+		Running       bool            `json:"running" jsonschema:"false when the stack is stopped: baseveo start starts it"`
+		Profile       string          `json:"profile,omitempty"`
+		Services      []serviceOutput `json:"services"`
+		APIURL        string          `json:"api_url"`
+		StudioURL     string          `json:"studio_url,omitempty"`
+		ExposedSchema string          `json:"exposed_schema"`
+		AnonKey       string          `json:"anon_key"`
+	}
+
+	serviceOutput struct {
+		Name   string `json:"name"`
+		State  string `json:"state"`
+		Health string `json:"health"`
+	}
+
+	schemaInput struct {
+		Schema string `json:"schema,omitempty" jsonschema:"one schema, such as public; every schema of the application by default"`
+	}
+
+	migrationsOutput struct {
+		Migrations []migrationOutput `json:"migrations"`
+	}
+
+	migrationOutput struct {
+		File  string `json:"file"`
+		State string `json:"state"`
+	}
+
+	queryInput struct {
+		SQL     string `json:"sql" jsonschema:"one statement"`
+		MaxRows int    `json:"max_rows,omitempty" jsonschema:"rows to return, 100 by default and 1000 at most"`
+	}
+
+	queryAsInput struct {
+		SQL          string         `json:"sql" jsonschema:"one statement"`
+		Role         string         `json:"role" jsonschema:"anon (no user), authenticated (a signed-in user) or service_role (bypasses row level security)"`
+		UserID       string         `json:"user_id,omitempty" jsonschema:"UUID that baseveo.user_id() returns, required for authenticated; it need not be an existing user"`
+		UserMetadata map[string]any `json:"user_metadata,omitempty" jsonschema:"object that baseveo.user_metadata() returns"`
+		AppMetadata  map[string]any `json:"app_metadata,omitempty" jsonschema:"object that baseveo.app_metadata() returns"`
+		Claims       map[string]any `json:"claims,omitempty" jsonschema:"token claims that baseveo.jwt(), baseveo.aal() and baseveo.is_anonymous() read, such as {\"aal\": \"aal2\"}"`
+		MaxRows      int            `json:"max_rows,omitempty" jsonschema:"rows to return, 100 by default and 1000 at most"`
+	}
+
+	logsInput struct {
+		Function string `json:"function,omitempty" jsonschema:"one function; all of them by default"`
+		Failed   bool   `json:"failed,omitempty" jsonschema:"only the calls that failed"`
+		Limit    int    `json:"limit,omitempty" jsonschema:"calls to return, 20 by default"`
+	}
+)
+
+// status leaves out the service_role key and the passwords, which baseveo status prints.
+func (tools *mcpTools) status(ctx context.Context, _ noInput) (statusOutput, error) {
+	config, secrets, local, err := tools.cli.load()
+	if err != nil {
+		return statusOutput{}, err
+	}
+	output := statusOutput{
+		ProjectID: config.ProjectID, Services: []serviceOutput{}, APIURL: project.LocalAPIURL(config),
+		ExposedSchema: config.Database.Schema, AnonKey: secrets.AnonKey,
+	}
+	never, err := neverStarted(local)
+	if err != nil || never {
+		return output, err
+	}
+	states, err := local.Status(ctx)
+	if err != nil {
+		return statusOutput{}, err
+	}
+	for _, state := range states {
+		output.Running = output.Running || state.State == "running"
+		output.Services = append(output.Services, serviceOutput{Name: state.Service, State: state.State, Health: state.Health})
+	}
+	profile, err := local.Profile()
+	if err != nil {
+		return statusOutput{}, err
+	}
+	output.Profile = string(profile)
+	if profile.Runs("studio") {
+		output.StudioURL = project.LocalStudioURL(config)
+	}
+	return output, nil
+}
+
+func (tools *mcpTools) schema(ctx context.Context, input schemaInput) (textOutput, error) {
+	arguments := []string{"db", "dump"}
+	if input.Schema != "" {
+		arguments = append(arguments, "--schema="+input.Schema)
+	}
+	return tools.capture(ctx, arguments...)
+}
+
+func (tools *mcpTools) functionLogs(ctx context.Context, input logsInput) (textOutput, error) {
+	if input.Limit <= 0 {
+		input.Limit = mcpDefaultLogs
+	}
+	arguments := []string{"functions", "logs", "--limit=" + strconv.Itoa(input.Limit)}
+	if input.Failed {
+		arguments = append(arguments, "--failed")
+	}
+	if input.Function != "" {
+		// After --, a name such as --remote is not read as a flag.
+		arguments = append(arguments, "--", input.Function)
+	}
+	return tools.capture(ctx, arguments...)
+}
+
+// capture runs a command of the CLI and returns what it prints. The arguments must not let the
+// assistant add a flag: --remote reaches a server.
+func (tools *mcpTools) capture(ctx context.Context, arguments ...string) (textOutput, error) {
+	var output bytes.Buffer
+	environment := tools.cli.environment
+	environment.Stdout = &output
+	if err := Run(ctx, environment, append([]string{"--workdir=" + tools.cli.root}, arguments...)); err != nil {
+		return textOutput{}, err
+	}
+	text := output.Bytes()
+	if len(text) <= mcpMaxBytes {
+		return textOutput{Text: string(text)}, nil
+	}
+	return textOutput{Text: strings.ToValidUTF8(string(text[:mcpMaxBytes]), ""), Truncated: true}, nil
+}
+
+func (tools *mcpTools) migrations(ctx context.Context, _ noInput) (migrationsOutput, error) {
+	pool, err := tools.connect(ctx)
+	if err != nil {
+		return migrationsOutput{}, err
+	}
+	defer pool.Close()
+	files := os.DirFS(filepath.Join(tools.cli.root, filepath.FromSlash(project.MigrationsFolder)))
+	entries, err := migrate.Status(ctx, pool, migrate.Plan{Schema: migration.Schema, Files: files})
+	if err != nil {
+		return migrationsOutput{}, err
+	}
+	output := migrationsOutput{Migrations: []migrationOutput{}}
+	for _, entry := range entries {
+		output.Migrations = append(output.Migrations, migrationOutput{File: entry.Version, State: string(entry.State)})
+	}
+	return output, nil
+}
+
+func (tools *mcpTools) query(ctx context.Context, input queryInput) (inspect.Result, error) {
+	pool, err := tools.connect(ctx)
+	if err != nil {
+		return inspect.Result{}, err
+	}
+	defer pool.Close()
+	return inspect.ReadOnly(ctx, pool, input.SQL, mcpLimits(input.MaxRows))
+}
+
+func (tools *mcpTools) queryAs(ctx context.Context, input queryAsInput) (inspect.Result, error) {
+	caller, err := input.caller()
+	if err != nil {
+		return inspect.Result{}, err
+	}
+	pool, err := tools.connect(ctx)
+	if err != nil {
+		return inspect.Result{}, err
+	}
+	defer pool.Close()
+	return inspect.AsCaller(ctx, pool, caller, input.SQL, mcpLimits(input.MaxRows))
+}
+
+var errAnonUser = errors.New("anon has no user: leave user_id out, or use the role authenticated")
+
+func (input queryAsInput) caller() (callerrole.Caller, error) {
+	if input.Role == callerrole.Anonymous && input.UserID != "" {
+		return callerrole.Caller{}, errAnonUser
+	}
+	caller := callerrole.Caller{Role: input.Role, UserID: input.UserID}
+	for _, object := range []struct {
+		value map[string]any
+		text  *string
+	}{{input.UserMetadata, &caller.UserMetadata}, {input.AppMetadata, &caller.AppMetadata}, {input.Claims, &caller.Claims}} {
+		if object.value == nil {
+			continue
+		}
+		encoded, err := json.Marshal(object.value)
+		if err != nil {
+			return callerrole.Caller{}, fmt.Errorf("encode the caller: %w", err)
+		}
+		*object.text = string(encoded)
+	}
+	return caller, caller.Check()
+}
+
+func (tools *mcpTools) connect(ctx context.Context) (*pgxpool.Pool, error) {
+	config, secrets, _, err := tools.cli.load()
+	if err != nil {
+		return nil, err
+	}
+	return tools.cli.connect(ctx, config, secrets)
+}
+
+func mcpLimits(rows int) inspect.Limits {
+	if rows <= 0 {
+		rows = mcpDefaultRows
+	}
+	return inspect.Limits{Rows: min(rows, mcpMaxRows), Bytes: mcpMaxBytes}
+}
