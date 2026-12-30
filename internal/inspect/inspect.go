@@ -12,8 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/baseveo/baseveo-go/callerrole"
 )
 
 const (
@@ -55,33 +53,28 @@ func ReadOnly(ctx context.Context, pool *pgxpool.Pool, statement string, limits 
 			fmt.Sprintf("%dms", statementTimeout.Milliseconds())); err != nil {
 			return fmt.Errorf("set the statement timeout: %w", err)
 		}
-		return run(ctx, transaction, statement, limits, &result)
+		var err error
+		if result, err = run(ctx, transaction, statement, limits); err != nil {
+			return err
+		}
+		return errRollback
 	})
-	return finish(result, err)
+	if errors.Is(err, errRollback) {
+		return result, nil
+	}
+	return Result{}, explain(err)
 }
 
-// AsCaller runs one statement as the API would for caller, under row level security, then rolls
-// it back. Only what Postgres never rolls back remains, such as the values a sequence gave.
-func AsCaller(ctx context.Context, pool *pgxpool.Pool, caller callerrole.Caller, statement string, limits Limits) (Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
-	defer cancel()
-	var result Result
-	err := callerrole.Run(ctx, pool, caller, statementTimeout, func(transaction pgx.Tx) error {
-		return run(ctx, transaction, statement, limits, &result)
-	})
-	return finish(result, err)
-}
-
-// run always returns an error, so that the transaction is rolled back.
-func run(ctx context.Context, transaction pgx.Tx, statement string, limits Limits, result *Result) error {
+// run reads the result of one statement.
+func run(ctx context.Context, transaction pgx.Tx, statement string, limits Limits) (Result, error) {
 	// Prepared, as pgx does by default: Postgres then refuses several statements in one text, which
 	// could otherwise end the transaction and go on outside it.
 	rows, err := transaction.Query(ctx, statement, pgx.QueryExecModeDescribeExec, pgx.QueryResultFormats{pgx.TextFormatCode})
 	if err != nil {
-		return err
+		return Result{}, err
 	}
 	defer rows.Close()
-	*result = Result{Columns: []string{}, Rows: [][]*string{}}
+	result := Result{Columns: []string{}, Rows: [][]*string{}}
 	for _, field := range rows.FieldDescriptions() {
 		result.Columns = append(result.Columns, field.Name)
 	}
@@ -106,17 +99,10 @@ func run(ctx context.Context, transaction pgx.Tx, statement string, limits Limit
 	rows.Close()
 	// The rows left out may take longer than the timeout to arrive: those kept are still right.
 	if err := rows.Err(); err != nil && !result.Truncated {
-		return err
+		return Result{}, err
 	}
 	result.Command = rows.CommandTag().String()
-	return errRollback
-}
-
-func finish(result Result, err error) (Result, error) {
-	if errors.Is(err, errRollback) {
-		return result, nil
-	}
-	return Result{}, explain(err)
+	return result, nil
 }
 
 // explain adds the detail and the hint of a Postgres error, which its message leaves out.

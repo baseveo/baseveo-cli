@@ -308,12 +308,12 @@ Arguments with a default value are optional. The result is an array for a `SETOF
 
 ## Coding assistants
 
-`baseveo mcp` lets a coding assistant look at the project's local stack through the [Model Context Protocol](https://modelcontextprotocol.io), instead of guessing the schema. It also tells the assistant how Baseveo differs from what it may know, such as `baseveo.user_id()` in policies.
+`baseveo mcp` gives a coding assistant what it needs to write correct code for Baseveo, through the [Model Context Protocol](https://modelcontextprotocol.io): the documentation at the version of the CLI, the real schema of the project, and the means to check its own policies.
 
 With Claude Code, at the root of the project:
 
 ```bash
-claude mcp add baseveo -- npx baseveo mcp
+claude mcp add --scope project baseveo -- npx baseveo mcp
 ```
 
 Other assistants take the same command in their settings, often in this form:
@@ -326,17 +326,19 @@ An assistant that does not start its servers in the project's folder needs `"--w
 
 | Tool | Gives |
 | --- | --- |
+| `docs` | The pages of the documentation that answer a question, without the network |
+| `check` | Mistakes in the exposed schema: tables, views and functions that bypass row level security, policies that trust `user_metadata`, missing grants or policies, foreign keys without an index, each with its fix |
 | `status` | Services, URLs and the anon key |
 | `schema` | The SQL of the application's schemas: tables, functions, grants and policies, as `db dump` writes it |
 | `migrations` | Each migration and its state: applied, pending, changed, missing or unverified |
 | `query` | The result of one statement, in a read-only transaction |
-| `query_as` | The result of one statement run as `anon`, a given user or `service_role`, under row level security, then rolled back |
+| `test_access` | What statements give as `anon`, given users or `service_role`, under row level security, on sample rows, then rolled back |
 | `function_logs` | The last calls of the edge functions, as `functions logs` prints them |
 
-`query_as` answers questions such as "can Alice change Bob's row?": it accepts writes, and `UPDATE 0` means that the policies hid the row. The user ID need not be that of an existing user.
+`test_access` answers questions such as "can Alice change Bob's row?". The assistant gives the sample rows, then one case per person: each case starts from the same rows, accepts writes, and can verify as the owner of the tables what really changed. `UPDATE 0` means that the policies hid the row. The user IDs need not be those of existing users.
 
 - **Local only**: no tool reaches a server, whatever `BASEVEO_DB_URL` and `BASEVEO_URL` hold.
-- **Nothing changes**: Postgres itself refuses writes in `query` and rolls back `query_as`. Only the values a sequence gave are not taken back. To change the schema, the assistant writes a migration and runs `baseveo db push` like you, under the permissions you give its terminal.
+- **Nothing changes**: Postgres itself refuses writes in `query` and rolls back `test_access`. Only the values a sequence gave are not taken back. To change the schema, the assistant writes a migration and runs `baseveo db push` like you, under the permissions you give its terminal.
 - **No secret in the answers**: neither the `service_role` key nor a password. The rows of your local database do go to the assistant, and to the company that runs its model: do not load production data there.
 - **Limits**: 100 rows by default and 1000 at most, 100 kB, and 10 seconds per statement.
 
@@ -379,6 +381,8 @@ baseveo start --source ~/code/baseveo
 The cloud offering does not exist yet. `db push` targets the local stack or, with `--remote`, a self-hosted server, and `gen types` the local stack; `baseveo login` and `baseveo link` will add a cloud project as another target, without changing the other commands.
 
 ## Developing the CLI
+
+`make docs` copies the documentation that `baseveo mcp` searches from a checkout of [baseveo-site](https://github.com/Baseveo/baseveo-site) next to this one (`SITE=folder` for another place). Run it before a release.
 
 The `e2e` workflow tests the proposed merge on internal pull requests (except Dependabot) and can also run manually. It builds this checkout with the other stack components and runs the [SDK end-to-end suite](https://github.com/Baseveo/baseveo-js#end-to-end-tests-from-source). The job summary lists the exact revisions.
 

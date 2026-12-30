@@ -67,7 +67,7 @@ func TestMCPToolsAreAllReadOnly(t *testing.T) {
 		names = append(names, tool.Name)
 		assert.True(t, tool.Annotations.ReadOnlyHint, tool.Name)
 	}
-	assert.ElementsMatch(t, []string{"status", "schema", "migrations", "query", "query_as", "function_logs"}, names)
+	assert.ElementsMatch(t, []string{"status", "schema", "migrations", "query", "test_access", "check", "docs", "function_logs"}, names)
 	assert.Contains(t, session.InitializeResult().Instructions, "baseveo.user_id()")
 }
 
@@ -138,6 +138,19 @@ func TestMCPFunctionLogs(t *testing.T) {
 	assert.Equal(t, "function=hello&limit=20&status=failed", asked)
 }
 
+func TestMCPDocsNeedsNoStack(t *testing.T) {
+	session, _ := openMCP(t)
+
+	found, isError := callTool(t, session, "docs", map[string]any{"query": "upload a file from the browser"})
+	assert.False(t, isError, found)
+	assert.Contains(t, found, "guides/files/upload-from-the-browser")
+	assert.Contains(t, found, `"more"`)
+
+	missing, isError := callTool(t, session, "docs", map[string]any{"page": "guides/unknown"})
+	assert.True(t, isError)
+	assert.Contains(t, missing, "search with query")
+}
+
 func TestMCPArgumentsAreNeverFlags(t *testing.T) {
 	session, _ := openMCP(t)
 
@@ -150,18 +163,18 @@ func TestMCPArgumentsAreNeverFlags(t *testing.T) {
 
 func TestMCPCaller(t *testing.T) {
 	tests := map[string]struct {
-		input queryAsInput
+		input accessCase
 		want  callerrole.Caller
 		err   error
 	}{
-		"anon": {input: queryAsInput{Role: "anon"}, want: callerrole.Caller{Role: "anon"}},
+		"anon": {input: accessCase{Role: "anon"}, want: callerrole.Caller{Role: "anon"}},
 		"user": {
-			input: queryAsInput{Role: "authenticated", UserID: "a", AppMetadata: map[string]any{"plan": "pro"}, Claims: map[string]any{"aal": "aal2"}},
+			input: accessCase{Role: "authenticated", UserID: "a", AppMetadata: map[string]any{"plan": "pro"}, Claims: map[string]any{"aal": "aal2"}},
 			want:  callerrole.Caller{Role: "authenticated", UserID: "a", AppMetadata: `{"plan":"pro"}`, Claims: `{"aal":"aal2"}`},
 		},
-		"anon with a user":    {input: queryAsInput{Role: "anon", UserID: "a"}, err: errAnonUser},
-		"user without an ID":  {input: queryAsInput{Role: "authenticated"}, err: callerrole.ErrUnknownRole},
-		"owner of the tables": {input: queryAsInput{Role: "baseveo_api"}, err: callerrole.ErrUnknownRole},
+		"anon with a user":    {input: accessCase{Role: "anon", UserID: "a"}, err: errAnonUser},
+		"user without an ID":  {input: accessCase{Role: "authenticated"}, err: callerrole.ErrUnknownRole},
+		"owner of the tables": {input: accessCase{Role: "baseveo_api"}, err: callerrole.ErrUnknownRole},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {

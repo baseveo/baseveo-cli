@@ -65,10 +65,7 @@ func TestMCPOnALocalDatabase(t *testing.T) {
 		Connect(t.Context(), &mcp.IOTransport{Reader: clientInput, Writer: clientOutput}, nil)
 	require.NoError(t, err)
 
-	const (
-		alice = `"user_id":"00000000-0000-4000-8000-00000000000a"`
-		none  = `"rows":[]`
-	)
+	const alice = `"user_id":"00000000-0000-4000-8000-00000000000a"`
 	tests := []struct {
 		name, tool, arguments string
 		want                  []string
@@ -80,10 +77,14 @@ func TestMCPOnALocalDatabase(t *testing.T) {
 		{name: "migrations", tool: "migrations", arguments: `{}`, want: []string{`"file":"20261230090000_notes.sql","state":"applied"`, `"file":"20261230100000_later.sql","state":"pending"`}},
 		{name: "query", tool: "query", arguments: `{"sql":"SELECT title FROM notes ORDER BY title"}`, want: []string{`[["eggs"],["milk"]]`}},
 		{name: "query that writes", tool: "query", arguments: `{"sql":"DELETE FROM notes"}`, want: []string{"read-only transaction"}, isError: true},
-		{name: "as Alice", tool: "query_as", arguments: `{"role":"authenticated",` + alice + `,"sql":"SELECT title FROM notes"}`, want: []string{`[["milk"]]`}},
-		{name: "Alice on Bob's row", tool: "query_as", arguments: `{"role":"authenticated",` + alice + `,"sql":"UPDATE notes SET title = 'x' WHERE title = 'eggs'"}`, want: []string{`"command":"UPDATE 0"`, none}},
-		{name: "as anon", tool: "query_as", arguments: `{"role":"anon","sql":"SELECT title FROM notes"}`, want: []string{"permission denied"}, isError: true},
-		{name: "as service_role", tool: "query_as", arguments: `{"role":"service_role","sql":"SELECT count(*) FROM notes"}`, want: []string{`[["2"]]`}},
+		{name: "access", tool: "test_access", arguments: `{"setup":"DELETE FROM notes; INSERT INTO notes VALUES ('00000000-0000-4000-8000-00000000000a', 'tea')","cases":[
+			{"name":"Alice reads","role":"authenticated",` + alice + `,"sql":"SELECT title FROM notes"},
+			{"name":"Bob writes","role":"authenticated","user_id":"00000000-0000-4000-8000-00000000000b","sql":"UPDATE notes SET title = 'x'","verify":"SELECT title FROM notes"},
+			{"name":"anon","role":"anon","sql":"SELECT title FROM notes"}]}`,
+			want: []string{`"command":"UPDATE 0"`, `[["tea"]]`, "permission denied"}},
+		{name: "nothing is kept", tool: "query", arguments: `{"sql":"SELECT title FROM notes ORDER BY title"}`, want: []string{`[["eggs"],["milk"]]`}},
+		{name: "access without cases", tool: "test_access", arguments: `{"cases":[]}`, want: []string{"1 to 50 cases"}, isError: true},
+		{name: "check", tool: "check", arguments: `{}`, want: []string{`"findings":[]`}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

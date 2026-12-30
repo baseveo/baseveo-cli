@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/baseveo/baseveo-go/callerrole"
-
 	"github.com/baseveo/baseveo-cli/internal/inspect"
 )
 
@@ -110,37 +108,4 @@ func TestResultsAreTruncated(t *testing.T) {
 	assert.True(t, byBytes.Truncated)
 	assert.Len(t, byBytes.Rows, 1)
 	assert.False(t, whole.Truncated)
-}
-
-func TestAsCallerAppliesThePoliciesAndRollsBack(t *testing.T) {
-	tests := map[string]struct{ statement, command string }{
-		"reads their row":            {"SELECT title FROM inspect_tests.notes", "SELECT 1"},
-		"changes their row":          {"UPDATE inspect_tests.notes SET title = 'eggs'", "UPDATE 1"},
-		"cannot reach another's row": {"DELETE FROM inspect_tests.notes WHERE owner = '" + bob + "'", "DELETE 0"},
-	}
-	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
-			pool := connect(t)
-
-			result, err := inspect.AsCaller(t.Context(), pool, callerrole.Caller{Role: "authenticated", UserID: alice}, test.statement, limits)
-
-			require.NoError(t, err)
-			assert.Equal(t, test.command, result.Command)
-			assert.Equal(t, "milk,null", titles(t, pool))
-		})
-	}
-}
-
-func TestAsCallerReportsWhatPostgresRefuses(t *testing.T) {
-	pool := connect(t)
-
-	_, denied := inspect.AsCaller(t.Context(), pool, callerrole.Caller{Role: "anon"}, "SELECT * FROM inspect_tests.notes", limits)
-	_, violated := inspect.AsCaller(t.Context(), pool, callerrole.Caller{Role: "authenticated", UserID: alice},
-		"INSERT INTO inspect_tests.notes VALUES ('"+bob+"', 'forged')", limits)
-	_, unknown := inspect.AsCaller(t.Context(), pool, callerrole.Caller{Role: "baseveo_api"}, "SELECT 1", limits)
-
-	require.ErrorContains(t, denied, "permission denied for table notes")
-	require.ErrorContains(t, violated, "row-level security policy")
-	require.ErrorIs(t, unknown, callerrole.ErrUnknownRole)
-	assert.Equal(t, "milk,null", titles(t, pool))
 }

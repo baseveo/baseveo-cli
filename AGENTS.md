@@ -7,6 +7,7 @@ Baseveo's Go CLI (`baseveo`). Commands and usage in `README.md`.
 - `make test`: unit tests (`go test -race ./...`), without Docker, database, disk or network
 - `make test-integration`: files in temporary folders, catalog and migrations on a throwaway Postgres (`BASEVEO_CLI_TEST_DATABASE_URL`, as a superuser)
 - `make lint`, `make check` (lint, unit tests, build)
+- `make docs`: copies the documentation of `../baseveo-site` (or `SITE=folder`) into `internal/docs/pages.txt`, before a release
 - `make release VERSION=vX.Y.Z`: binaries for every platform in `dist/vX.Y.Z/`, with `SHA256SUMS`
 - `node npm/build.mjs vX.Y.Z`: the npm packages of these binaries in `dist/npm/`: `@baseveo/cli` (launcher, `npm/cli/`), one package per system, and `baseveo`, which only runs `@baseveo/cli`; `node --test npm/build.test.mjs` tests them
 - Release (`.github/workflows/release.yml`, on every `v*.*.*` tag): tests, binaries, GitHub release, then the npm packages with provenance from the binaries of that release
@@ -25,7 +26,7 @@ Baseveo's Go CLI (`baseveo`). Commands and usage in `README.md`.
 - `internal/auth`: creating the users of `seed.users` through Auth's administration routes, for `db reset`.
 - `internal/licenses`: license texts of the standard library and of the Go modules, printed by `baseveo licenses`; a test fails when `modules.txt` no longer matches the modules of `go.mod`.
 - `internal/functions`: the project's edge functions: reading `baseveo/functions` (`source.go`), the files of `functions new` (`template.go`), the bundle made with the Deno of the service's image (`bundle.go`) and the administration routes (`client.go`). The commands are in `internal/command/functions.go` and `functions_logs.go`.
-- `internal/command/mcp.go`: the tools of `baseveo mcp`, and `mcp_instructions.md`, what the assistant is told about Baseveo when it connects. `internal/inspect` runs their SQL.
+- `internal/command/mcp.go`: the tools of `baseveo mcp`, and `mcp_instructions.md`, what the assistant is told about Baseveo when it connects. `internal/inspect` runs their SQL, and `check.sql` finds the mistakes of the exposed schema. `internal/docs` searches `pages.txt`, the documentation of `baseveo-site`, which `make docs` writes: never edit it by hand.
 - `action.yml`, `action/`: the GitHub Action, two scripts around the CLI of a release; `bash action/test.sh` tests them, and the job `profiles` of `check.yml` runs the action itself. It installs the CLI version of the tag it is used by.
 - `internal/typegen`: reading the catalog and rendering zod schemas, tables and views (`typegen.go`) and callable functions (`functions.go`, same exclusions as `baseveo-rest`).
 
@@ -42,7 +43,7 @@ Baseveo's Go CLI (`baseveo`). Commands and usage in `README.md`.
 - Keep the dump schema policy in `internal/stack/dump.go` (`ApplicationSchemas`). Always exclude the service, migration, Studio, extension and PostgreSQL schemas listed there, even for explicit selections. Never call pg_dump with an empty selection.
 - Edge functions belong to no profile: `start` runs their service when `baseveo/functions` has a function, after `PrepareFunctions` checked the machine. It never runs them with less isolation than on a server.
 - `BASEVEO_SERVICE_ROLE_KEY`, `BASEVEO_FUNCTIONS_DEPLOY_KEY` and the value of a secret are never an argument, and no error holds them. What a function wrote goes through `functions.Printable` before the terminal.
-- The tools of `baseveo mcp` change nothing, reach the local stack only and return no secret but the anon key. `query` relies on a read-only transaction and `query_as` on a rollback, never on reading the SQL. An argument of a tool never becomes a flag of a command: `--remote` reaches a server. Standard output only carries the protocol.
+- The tools of `baseveo mcp` change nothing, reach the local stack only and return no secret but the anon key. `query` relies on a read-only transaction, never on reading the SQL. `test_access` relies on a rollback: its setup goes through `EXECUTE`, and its cases start with an allowed word, so that neither can commit. An argument of a tool never becomes a flag of a command: `--remote` reaches a server. Standard output only carries the protocol.
 - No cloud command as long as the cloud API does not exist: no faking.
 
 ## Conventions
