@@ -856,7 +856,8 @@ The command shows what will change and asks before it deploys. A version that do
 - Read the list of `public` functions that the command prints. Each must check a signature.
 - Sign in as two users, and compare what each one gets.
 - Allow the address of your application in `CORS_ALLOWED_ORIGINS`, and your own request headers in `CORS_ALLOWED_HEADERS`.
-- List the hosts that functions may reach in `FUNCTIONS_ALLOWED_HOSTS`, if you know them all.
+- List the hosts that functions may reach in `FUNCTIONS_ALLOWED_HOSTS`, if you know them all, those of `tcp` included.
+- Close every port that only the firewall of your hosting provider closes: functions reach the public address of the server.
 
 ==== guides/edge-functions/keep-a-secret | Keep a secret ====
 On your machine, put it in `baseveo/functions/<name>/.env`, which git ignores and which never leaves your machine. On your server:
@@ -997,6 +998,8 @@ SELECT baseveo_functions.call('welcome', '{"todo": 12}', now() + interval '1 day
 ```
 
 These calls have no user. A function that changes the table that called it starts again without end: add a `WHEN` condition to the trigger.
+
+A migration cannot create its own cast to `json` or `jsonb`: writing the row would run it with the rights of the service.
 
 ==== guides/edge-functions/settings-and-limits | Settings and limits ====
 All the settings of `function.json` are optional:
@@ -1169,7 +1172,7 @@ groups:
 After a 429 or a 503, nothing ran. After a 502 or a 504, part of the work may be done: check before you call again. An error answer never shows the error itself to the caller.
 
 ==== guides/edge-functions/work-after-the-answer | Work after the answer ====
-For a short task, answer first and finish afterwards with `waitUntil`. If the server stops suddenly, the task is lost.
+For a short task, answer first and finish afterwards with `waitUntil`. If the server stops suddenly, the task is lost. Without `waitUntil`, the work stops about a second after the answer.
 
 ```ts title="baseveo/functions/visit/index.ts"
 import type { FunctionContext } from '../_shared/baseveo.ts';
@@ -4193,7 +4196,7 @@ A session ends after `SSR_SESSION_INACTIVITY` without a request, and after `SSR_
 
 `POST /internal/sessions/resolve` is that check. It needs `X-Baseveo-Internal: gateway`, which the gateway only adds to its own calls, and answers 404 `not_found` without it. The claims are those of an access token, with `credential_id` in addition, which names the credential and is not a secret. The check reads the database in one statement. When it cannot, it answers 503 `session_check_unavailable`, which says nothing about the session: the browser keeps its cookie.
 
-For a call of an edge function, the gateway asks with `"access_token": true`. The answer then also holds an access token of 5 minutes at most, which never outlives the session. The function calls the API with it as the user, and never sees the credential. Like any access token, it lasts until it expires, even if the session ends before.
+For a call of an edge function, the gateway asks with `"access_token": true`. The answer then also holds an access token of 5 minutes at most, which never outlives the session. The function calls the API with it as the user, and never sees the credential. The token has the claim `delegated`: on the routes of this service it can only read the account, and every change is refused with 403 `forbidden`, reason `delegated_token`. A session of an application never has a refresh token. Like any access token, it lasts until it expires, even if the session ends before.
 
 ## Realtime
 
@@ -4851,6 +4854,7 @@ The server of an application, a Next.js one for example, can act for the user of
 - **Setting it up**: give each application a name and a key, `SSR_APPLICATION_KEYS=web:<key>`, with `openssl rand -base64 48`. The key belongs on the application's server only: CORS never lets a browser send it.
 - **Replacing a key**: add the new one next to the old one (`web:<old>,web:<new>`), restart the gateway, change the application, then remove the old one. The name must not change: sessions belong to it.
 - **The check**: the gateway asks auth about the credential on every request and keeps no answer, so a session that ended is refused at once by every gateway instance. When auth does not answer within 2 seconds, the answer is 503 `session_check_unavailable`. The request is never forwarded as `anon` instead.
+- **Caches**: an answer made for a session has `Cache-Control: private, no-store`, unless the service set its own, as storage does for files.
 - **Where**: `/auth/v1`, `/rest/v1` and `/storage/v1`, with the `anon` key. Realtime takes a token of its own, from `POST /auth/v1/realtime-token`.
 - **Rate limits**: a visitor has the same limits as any client, counted by `Baseveo-Client-IP`. Without that header, only the limits of the application apply. Every other client's `Baseveo-Client-IP` is ignored.
 
@@ -5409,6 +5413,7 @@ The page of a server-rendered application has no access token. Its application a
 - When the last successful check began 4 seconds ago or more, the connection is closed with code **1013**: connect again later. The messages still queued for it are dropped.
 - **Nothing protected is sent more than 5 seconds after the session ended**, even to a client that reads slowly.
 - Send a new token before the old one expires. The same page loses nothing by it. Without one, the connection goes back to its API key's role, as with an access token.
+- The token that an edge function gets for the call of such an application (claim `delegated`) is refused: it names no session to follow.
 - A page that sends the token of another session, or signs out, may get `changes_missed`: messages still queued under the previous session were dropped.
 - The token goes in the `auth` message only. The gateway refuses it on the handshake and on every other service.
 
@@ -6301,6 +6306,14 @@ env -i HOME="$HOME" PATH="$PATH" bash compose/check-upgrade.sh baseveo-postgres:
 
 This runs the previous release with its own services and CLI, applies a project migration with policies on `storage.objects` and `realtime.messages`, backs it up, then upgrades it in place as described above. It checks the owners and the guard, the files, rows, saved scripts, account and second factor, that the previous CLI changes no internal object (up to v0.10, it is refused), that the current CLI refuses a superuser and `baseveo_platform` and applies as `baseveo_api` without changing internal objects, and restores both backups on fresh installs.
 
+To rehearse a server on the published images instead, with ports 80 and 443 free:
+
+```bash
+bash compose/check-published.sh
+```
+
+It installs the previous version, adds an account, a row and a file, backs them up, upgrades to the latest version, then restores the backup on an empty server. It checks the version of each service, Studio's password, the data and that rows stay private. `bash compose/check-published.sh v0.17.0 v0.15.0` chooses the versions. The `published` workflow runs it when a version is tagged here, and by hand from the Actions tab.
+
 ==== self-hosting/docker-compose/checking-the-configuration | Checking the configuration ====
 ```bash
 docker compose -f compose/docker-compose.yml config --quiet
@@ -6403,7 +6416,7 @@ The `baseveo` superuser (`POSTGRES_PASSWORD`) is only used by this script and fo
 
 ### Internal objects
 
-The script also installs the `baseveo_guard` event triggers, owned by the superuser. For every other user than a superuser and `baseveo_platform`, they refuse any change to an object in an internal schema, including the tables that `baseveo_api` owns there, and any change to the `baseveo_realtime` publication other than adding or removing tables. Projects may still create, change and drop their policies on `storage.objects` and `realtime.messages`, grant and revoke privileges on them, and comment on them. Indexes, triggers and rules on these tables are refused, except a trigger that calls an edge function: `CREATE TRIGGER baseveo_call_<name> AFTER ... EXECUTE FUNCTION baseveo_functions.call_on_change('<function>')`, without a `WHEN`. So neither `baseveo db push`, nor Studio, nor an older CLI that still runs its own copy of the helpers can replace or break the platform's objects: the whole push fails and nothing is applied.
+The script also installs the `baseveo_guard` event triggers, owned by the superuser. For every other user than a superuser and `baseveo_platform`, they refuse any change to an object in an internal schema, including the tables that `baseveo_api` owns there, and any change to the `baseveo_realtime` publication other than adding or removing tables. Projects may still create, change and drop their policies on `storage.objects` and `realtime.messages`, grant and revoke privileges on them, and comment on them. Indexes, triggers and rules on these tables are refused, except a trigger that calls an edge function: `CREATE TRIGGER baseveo_call_<name> AFTER ... EXECUTE FUNCTION baseveo_functions.call_on_change('<function>')`, without a `WHEN`. They also refuse a cast to `json` or `jsonb` whose function belongs to the project: the service of edge functions converts rows to JSON, and would run it with its own rights. So neither `baseveo db push`, nor Studio, nor an older CLI that still runs its own copy of the helpers can replace or break the platform's objects: the whole push fails and nothing is applied.
 
 `baseveo_api` owns the database, so it can change the database's settings, including its `search_path`, and the functions of the `public` schema. So that this never runs its code as another user, `baseveo_platform`, `baseveo_auth`, `baseveo_functions` and `baseveo_realtime` have their own `search_path`, set on the role (`pg_catalog, pg_temp`), which wins over the database's and which only a superuser can change. The request sessions keep the database's: they run the project's own code. Other database settings can still disturb the services, but not give `baseveo_api` their rights.
 
