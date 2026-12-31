@@ -294,10 +294,10 @@ func TestPostgresGetsThePasswordsTheUsersScriptRequires(t *testing.T) {
 	}
 }
 
-func TestPostgresRunsANamedMinorVersion(t *testing.T) {
+func TestPostgresRunsAMinorVersionPinnedByDigest(t *testing.T) {
 	postgres := render(t, stack.Images{Tag: "latest"}).Services["postgres"]
 
-	assert.Regexp(t, `^postgres:18\.\d+$`, postgres.Image)
+	assert.Regexp(t, `^postgres:18\.\d+@sha256:[0-9a-f]{64}$`, postgres.Image)
 	assert.Equal(t, stack.PostgresImage, postgres.Image)
 }
 
