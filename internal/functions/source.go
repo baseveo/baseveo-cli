@@ -218,6 +218,20 @@ func (source Source) Access() string {
 	return settings.Access
 }
 
+// belongs tells whether Read could have given this file for the function. What a server answers must
+// not add another function, a workflow or the settings of an editor to the project.
+func belongs(name, file string) bool {
+	if path.Clean(file) != file || strings.Contains(file, "\\") {
+		return false
+	}
+	folder, inside, found := strings.Cut(file, "/")
+	if !found {
+		return slices.Contains([]string{"deno.json", "deno.jsonc", LockFile}, file)
+	}
+	hidden := slices.ContainsFunc(strings.Split(inside, "/"), func(part string) bool { return strings.HasPrefix(part, ".") })
+	return (folder == name || folder == sharedFolder) && !hidden
+}
+
 // Restore writes the files of a version under root. It never replaces a file that differs.
 func Restore(root string, name string, files map[string]string, assets map[string][]byte) error {
 	folder, err := os.OpenRoot(root)
@@ -227,9 +241,15 @@ func Restore(root string, name string, files map[string]string, assets map[strin
 	defer func() { _ = folder.Close() }()
 	contents := map[string][]byte{}
 	for file, content := range files {
+		if !belongs(name, file) {
+			return fmt.Errorf("version of %s: %q is not one of its files; nothing was written", name, file)
+		}
 		contents[path.Join(Folder, file)] = []byte(content)
 	}
 	for file, content := range assets {
+		if !belongs(name, path.Join(name, assetsFolder)+"/"+file) {
+			return fmt.Errorf("version of %s: %q is not one of its files; nothing was written", name, file)
+		}
 		contents[path.Join(Folder, name, assetsFolder, file)] = content
 	}
 	for file, content := range contents {

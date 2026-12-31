@@ -99,5 +99,14 @@ func TestRestoreWritesEverythingOrNothing(t *testing.T) {
 	write(t, root, map[string]string{"hello/index.ts": "mine"})
 	require.ErrorContains(t, Restore(root, "hello", map[string]string{"hello/index.ts": "new", "hello/more.ts": "x"}, nil), "nothing was written")
 	assert.NoFileExists(t, filepath.Join(root, "baseveo", "functions", "hello", "more.ts"))
-	assert.Error(t, Restore(root, "hello", map[string]string{"../../../outside.ts": "x"}, nil), "a file outside the project")
+	for _, file := range []string{
+		"../../../outside.ts", "../../.github/workflows/ci.yml", "../functions/hello/a.ts", "/etc/a", "hello/../other/index.ts", "other/index.ts",
+		"hello/.env", "hello/.git/config", "package.json", `hello\..\..\a`,
+	} {
+		require.ErrorContains(t, Restore(root, "hello", map[string]string{file: "x"}, nil), "nothing was written", file)
+	}
+	for _, file := range []string{"../../other/index.ts", "../index.js", ".env"} {
+		require.ErrorContains(t, Restore(root, "hello", nil, map[string][]byte{file: nil}), "nothing was written", file)
+	}
+	require.NoError(t, Restore(root, "hello", map[string]string{"deno.json": "{}", "deno.lock": "{}", "_shared/deep/b.ts": "b"}, nil))
 }
