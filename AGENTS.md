@@ -51,6 +51,6 @@ Baseveo's Go CLI (`baseveo`). Commands and usage in `README.md`.
 - Imports grouped as stdlib, external, then `github.com/baseveo`. Table-driven tests with testify, Arrange-Act-Assert.
 - The Compose template follows `baseveo-infra/compose/docker-compose.yml`: a change to a service's variable goes into both.
 - `internal/stack/10-baseveo-users.sh` is a copy of `baseveo-infra/compose/postgres/initdb/10-baseveo-users.sh`: the two stay identical (`TestTheProfilesAreThoseOfInfra` compares them, and the services of each profile). A change to both goes into `baseveo-infra` first.
-- `internal/stack/postgres/Dockerfile` names the Postgres image of the local stack, for Dependabot and `stack.PostgresImage`. Keep the minor version of `baseveo-infra/compose/postgres/Dockerfile`.
+- `internal/stack/postgres/Dockerfile` names the Postgres image of the local stack, for Dependabot and `stack.PostgresImage`. Keep the version and the digest of `baseveo-infra/compose/postgres/Dockerfile`.
 - `internal/stack/functions-seccomp.json` and `functions-apparmor.profile` are copies of `baseveo-functions/docker/`, and stay identical too.
 - `github.com/baseveo/baseveo-go` is a Go module like the others, and `vendor/` is not committed: after a new tag, `go get github.com/baseveo/baseveo-go@<tag> && go mod tidy && make licenses`.
